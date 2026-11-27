@@ -25,6 +25,7 @@ type Result struct {
 	Status      string      `json:"status"`
 	Adapter     string      `json:"adapter,omitempty"`
 	Endpoint    string      `json:"endpoint,omitempty"`
+	Semantic    string      `json:"semantic,omitempty"`
 	Confidence  int         `json:"confidence"`
 	Evidence    *Evidence   `json:"evidence,omitempty"`
 	Candidates  []Candidate `json:"candidates"`
@@ -43,6 +44,7 @@ type Evidence struct {
 	Host      string    `json:"host"`
 	Adapter   string    `json:"adapter"`
 	URL       string    `json:"url"`
+	Semantic  string    `json:"semantic,omitempty"`
 	Status    int       `json:"status"` // 0 means no HTTP response (including fingerprints).
 	Fields    []string  `json:"matchedFields"`
 	Timestamp time.Time `json:"timestamp"`
@@ -56,6 +58,10 @@ var candidates = []struct{ adapter, path, exact, suffix string }{
 	{"deepseek", "/user/balance", "api.deepseek.com", "deepseek.com"},
 	{"deepinfra", "/payment/checklist", "api.deepinfra.com", "deepinfra.com"},
 	{balance.OpenAICompatUsageV1, balance.OpenAICompatUsagePath, "wawapii.com", ""},
+	// Relay hosts in the NewAPI family expose a read-only native quota contract
+	// on an inference key. No host is fingerprinted: the contract must be
+	// observed, and quota is never converted into money here.
+	{balance.NewAPITokenUsageV1, balance.NewAPITokenUsagePath, "", ""},
 }
 
 type Options struct {
@@ -113,7 +119,7 @@ func (m *Matcher) Match(ctx context.Context, req Request) (Result, error) {
 		out.ApplyReason = "credential_unavailable"
 		return out, nil
 	}
-	if err := m.official.ConfigureMatch(ctx, access, out.Adapter, out.Endpoint); err != nil {
+	if err := m.official.ConfigureMatchSource(ctx, access, out.Adapter, out.Endpoint, observedConfig(out.Adapter)); err != nil {
 		if errors.Is(err, officialbalance.ErrMatchManual) {
 			out.ApplyReason = "manual_configuration"
 			return out, nil
@@ -169,7 +175,7 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 		} else {
 			e.Timestamp = time.Now().UTC()
 			p := balance.ProbeMonetarySource(ctx, c.adapter, e.URL, credential, m.options.Network)
-			e.Status, e.Fields, e.Reason = p.Status, p.Fields, p.Reason
+			e.Semantic, e.Status, e.Fields, e.Reason = p.Semantic, p.Status, p.Fields, p.Reason
 			if len(p.Fields) != 0 {
 				e.Score = 80 // successful status and valid monetary contract
 				if p.JSON {
@@ -201,7 +207,16 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 }
 
 func resultFrom(e Evidence, candidates []Candidate) Result {
-	return Result{Status: "matched", Adapter: e.Adapter, Endpoint: e.URL, Confidence: e.Score, Evidence: &e, Candidates: candidates}
+	return Result{Status: "matched", Adapter: e.Adapter, Endpoint: e.URL, Semantic: e.Semantic, Confidence: e.Score, Evidence: &e, Candidates: candidates}
+}
+
+func observedConfig(adapter string) *balance.NewAPIConfig {
+	// Only a contract observed by the probe is registered, and only for native
+	// quota: no rate, currency, divisor or account identifier is invented.
+	if adapter == balance.NewAPITokenUsageV1 {
+		return balance.ObservedNewAPITokenUsageContract()
+	}
+	return nil
 }
 
 func sourceOrigin(raw string) (string, string) {

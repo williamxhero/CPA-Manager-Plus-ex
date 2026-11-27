@@ -11,10 +11,11 @@ import (
 // ProbeResult contains only controlled evidence, never a header, body, value
 // or transport error that could echo the bearer credential.
 type ProbeResult struct {
-	Status int
-	Fields []string
-	JSON   bool
-	Reason string
+	Status   int
+	Fields   []string
+	JSON     bool
+	Semantic string
+	Reason   string
 }
 
 // ProbeMonetarySource makes one GET on the existing pinned balance transport.
@@ -23,7 +24,7 @@ type ProbeResult struct {
 func ProbeMonetarySource(ctx context.Context, adapter, endpoint, credential string, network NetworkOptions) ProbeResult {
 	out := ProbeResult{Fields: []string{}}
 	switch adapter {
-	case "deepseek", "deepinfra", OpenAICompatUsageV1:
+	case "deepseek", "deepinfra", OpenAICompatUsageV1, NewAPITokenUsageV1:
 	default:
 		out.Reason = "unsupported_adapter"
 		return out
@@ -63,14 +64,23 @@ func ProbeMonetarySource(ctx context.Context, adapter, endpoint, credential stri
 	case "deepseek":
 		if available, _ := parseDeepSeekBalance(body); available != nil {
 			out.Fields = []string{"is_available", "balance_infos[].currency", "balance_infos[].total_balance", "balance_infos[].granted_balance", "balance_infos[].topped_up_balance"}
+			out.Semantic = "account_wallet"
 		}
 	case "deepinfra":
 		if _, ok := parseDeepInfraBalance(body); ok {
 			out.Fields = []string{"stripe_balance", "recent"}
+			out.Semantic = "signed_prepaid_net"
 		}
 	case OpenAICompatUsageV1:
 		if _, field, ok := parseCompatUsageBalance(body); ok {
 			out.Fields = []string{field}
+			out.Semantic = "account_wallet"
+		}
+	case NewAPITokenUsageV1:
+		// Native quota only: no currency, divisor or money amount is inferred.
+		if fields, ok := parseNewAPITokenUsageContract(body); ok {
+			out.Fields = fields
+			out.Semantic = "key_remaining"
 		}
 	}
 	// DeepInfra and compat usage specify USD in their adapter contract rather

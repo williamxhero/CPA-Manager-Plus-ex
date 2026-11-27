@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/balance"
 	rc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/resourcecapability"
 )
 
@@ -50,14 +51,24 @@ func (s *Service) ResolveMatchAccess(ctx context.Context, b Binding) (MatchAcces
 }
 
 func (s *Service) ConfigureMatch(ctx context.Context, a MatchAccess, adapter, endpoint string) error {
+	return s.ConfigureMatchSource(ctx, a, adapter, endpoint, nil)
+}
+
+// ConfigureMatchSource registers the exact observed contract together with the
+// endpoint. The binding, inventory CAS and manual precedence stay identical.
+func (s *Service) ConfigureMatchSource(ctx context.Context, a MatchAccess, adapter, endpoint string, newAPI *balance.NewAPIConfig) error {
 	if a.inventory == nil || a.Credential == "" {
 		return ErrInput
 	}
-	_, err := s.Configure(ctx, Update{
-		Config:         Config{Binding: a.binding, Version: a.version, Adapter: adapter, Endpoint: endpoint},
+	update := Update{
+		Config:         Config{Binding: a.binding, Version: a.version, Adapter: adapter, Endpoint: endpoint, NewAPI: newAPI},
 		Secret:         a.Credential,
 		matchInventory: a.inventory,
-	})
+	}
+	if newAPI != nil && adapter != balance.NewAPITokenUsageV1 {
+		return ErrInput
+	}
+	_, err := s.Configure(ctx, update)
 	return err
 }
 

@@ -1,0 +1,18 @@
+{
+  "code": true,
+  "data": {
+    "expires_at": 1900000000,
+    "model_limits": {
+      "sample-large-model": 100,
+      "sample-small-model": 100
+    },
+    "model_limits_enabled": true,
+    "name": "sample-relay-key",
+    "object": "token_usage",
+    "total_available": 125000000,
+    "total_granted": 500000000,
+    "total_used": 375000000,
+    "unlimited_quota": true
+  },
+  "message": ""
+}

@@ -89,7 +89,7 @@ func TestProbeVendorResponses(t *testing.T) {
 			m := balancematch.New(nil, balancematch.Options{Network: localNetwork(s), HostInterval: time.Millisecond})
 			base := strings.Replace(s.URL, "127.0.0.1", "vendor.example.com", 1)
 			out := m.Detect(context.Background(), base+"/v1", credential)
-			if out.Adapter != tc.adapter || out.Reason != tc.reason || len(out.Candidates) != 3 {
+			if out.Adapter != tc.adapter || out.Reason != tc.reason || len(out.Candidates) != 4 {
 				t.Fatalf("unexpected result: %+v", out)
 			}
 			wantStatus := "unmatched"
@@ -104,7 +104,7 @@ func TestProbeVendorResponses(t *testing.T) {
 			for p := range requests {
 				paths = append(paths, p)
 			}
-			if got := strings.Join(paths, ","); got != "/user/balance,/payment/checklist,/v1/usage" {
+			if got := strings.Join(paths, ","); got != "/user/balance,/payment/checklist,/v1/usage,/api/usage/token/" {
 				t.Fatalf("unexpected requests/retry: %s", got)
 			}
 			for _, c := range out.Candidates {
@@ -177,17 +177,17 @@ func TestProbeLimitsAcrossCalls(t *testing.T) {
 	}
 	unblock.Do(func() { close(release) })
 	for range 2 {
-		if out := <-done; out.Status != "unmatched" || len(out.Candidates) != 3 {
-			t.Fatalf("expected three 429s without retries: %+v", out)
+		if out := <-done; out.Status != "unmatched" || len(out.Candidates) != 4 {
+			t.Fatalf("expected four 429s without retries: %+v", out)
 		}
 	}
 	// Same normalized hostname, different port, must share the cooldown
 	// even after the previous call returned. The test dialer stays local.
 	alias := "https://FIRST.example.com.:12345"
-	if out := m.Detect(t.Context(), alias, credential); len(out.Candidates) != 3 {
+	if out := m.Detect(t.Context(), alias, credential); len(out.Candidates) != 4 {
 		t.Fatalf("follow-up probe: %+v", out)
 	}
-	if peak.Load() != 2 || len(arrivals) != 9 {
+	if peak.Load() != 2 || len(arrivals) != 12 {
 		t.Fatalf("peak concurrency %d, request count %d", peak.Load(), len(arrivals))
 	}
 	last := make(map[string]time.Time)
@@ -217,7 +217,7 @@ func TestProbeDeadlineDoesNotSelectIncompleteWinner(t *testing.T) {
 	m := balancematch.New(nil, balancematch.Options{Network: localNetwork(s), HostInterval: time.Millisecond, Deadline: 250 * time.Millisecond})
 	start := time.Now()
 	out := m.Detect(t.Context(), s.URL, credential)
-	if out.Status != "unmatched" || out.Reason != "probe_budget_exhausted" || len(out.Candidates) != 3 || time.Since(start) > 2*time.Second {
+	if out.Status != "unmatched" || out.Reason != "probe_budget_exhausted" || len(out.Candidates) != 4 || time.Since(start) > 2*time.Second {
 		t.Fatalf("incomplete comparison cannot match: %+v", out)
 	}
 }
@@ -238,7 +238,7 @@ func TestProbeRejectsPrivateTargetAndRedirects(t *testing.T) {
 	}
 	m = balancematch.New(nil, balancematch.Options{Network: localNetwork(s), HostInterval: time.Millisecond})
 	out := m.Detect(t.Context(), s.URL, credential)
-	if out.Status != "unmatched" || len(out.Candidates) != 3 || calls.Load() != 3 {
+	if out.Status != "unmatched" || len(out.Candidates) != 4 || calls.Load() != 4 {
 		t.Fatalf("redirect not recorded as a single unsuccessful probe: %+v", out)
 	}
 	for _, c := range out.Candidates {

@@ -20,6 +20,7 @@ const (
 	NewAPIUserPATWithIDV1        = "user-pat-with-user-id-v1"
 	NewAPIUserPATV1              = "user-pat-v1"
 	NewAPITokenUsageV1           = "newapi-token-usage-v1"
+	NewAPITokenUsagePath         = "/api/usage/token/"
 	NewAPIInferenceKeyReadOnlyV1 = "inference-key-readonly-v1"
 )
 
