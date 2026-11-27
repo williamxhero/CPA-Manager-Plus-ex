@@ -55,17 +55,43 @@ func (s *Service) ConfigureMatch(ctx context.Context, a MatchAccess, adapter, en
 		return ErrInput
 	}
 	config := Config{Binding: a.binding, Version: a.version, Adapter: adapter, Endpoint: endpoint}
+	secret := a.Credential
+	clearSecret := false
 	if adapter == balance.NewAPITokenUsageV1 {
 		// Persist the typed read-only contract the probe proved. The marker is
 		// match provenance, not an operator-confirmed instance version.
+		origin, _ := balance.MatchSourceOrigin(a.BaseURL)
+		if origin == "" || endpoint != origin+balance.NewAPITokenUsagePath {
+			return ErrInput
+		}
 		config.NewAPI = balance.MatchedTokenUsageContract()
+		// Store the contract, not another copy of the bound inference key.
+		secret, clearSecret = "", true
 	}
 	_, err := s.Configure(ctx, Update{
 		Config:         config,
-		Secret:         a.Credential,
+		Secret:         secret,
+		ClearSecret:    clearSecret,
 		matchInventory: a.inventory,
 	})
 	return err
+}
+
+func (s *Service) boundTokenKey(ctx context.Context, job Job, endpoint string) (string, error) {
+	a, err := s.ResolveMatchAccess(ctx, job.Binding)
+	if err != nil || a.version != job.Version || a.Credential == "" {
+		return "", ErrMatchAccess
+	}
+	origin, _ := balance.MatchSourceOrigin(a.BaseURL)
+	if origin == "" || endpoint != origin+balance.NewAPITokenUsagePath {
+		return "", ErrMatchAccess
+	}
+	return a.Credential, nil
+}
+
+func usesBoundToken(cfg Config) bool {
+	return cfg.Adapter == balance.NewAPITokenUsageV1 && cfg.NewAPI != nil &&
+		cfg.NewAPI.InstanceVersion == balance.NewAPITokenUsageMatchedVersion
 }
 
 // Absence of provenance is manual, including every pre-existing registration.

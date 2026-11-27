@@ -2,10 +2,33 @@ package balance
 
 import (
 	"errors"
+	"net"
 	"net/netip"
 	"net/url"
 	"strings"
 )
+
+// MatchSourceOrigin extracts the normalized HTTPS origin of a Core-bound access.
+func MatchSourceOrigin(raw string) (string, string) {
+	u, err := url.Parse(raw)
+	if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") || strings.Contains(u.Hostname(), "%") {
+		return "", ""
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		host = ip.Unmap().String()
+	}
+	authority := host
+	if port := u.Port(); port != "" && port != "443" {
+		authority = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		authority = "[" + host + "]"
+	}
+	if host == "" {
+		return "", ""
+	}
+	return (&url.URL{Scheme: "https", Host: authority}).String(), host
+}
 
 // Private targets are exact administrator-approved IPs, not wildcard networks.
 // Link-local, metadata, multicast and unspecified addresses are never permitted.

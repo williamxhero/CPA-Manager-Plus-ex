@@ -1,14 +1,11 @@
-// Package balancematch discovers a monetary source without starting a balance
+// Package balancematch discovers a balance contract without starting a balance
 // job, observing a balance, or participating in any pause policy.
 package balancematch
 
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
-	"net/netip"
-	"net/url"
 	"strings"
 	"time"
 
@@ -156,7 +153,7 @@ func (m *Matcher) Detect(ctx context.Context, baseURL, credential string) Result
 }
 
 func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result {
-	origin, host := sourceOrigin(baseURL)
+	origin, host := balance.MatchSourceOrigin(baseURL)
 	// Do not reflect userinfo, arbitrary paths or a credential embedded in a
 	// misconfigured origin. Field names and failure reasons below are static.
 	if origin == "" || credential != "" && strings.Contains(strings.ToLower(origin), strings.ToLower(credential)) {
@@ -219,25 +216,4 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 
 func resultFrom(e Evidence, candidates []Candidate) Result {
 	return Result{Status: "matched", Adapter: e.Adapter, Endpoint: e.URL, Confidence: e.Score, Evidence: &e, Candidates: candidates}
-}
-
-func sourceOrigin(raw string) (string, string) {
-	u, err := url.Parse(raw)
-	if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") || strings.Contains(u.Hostname(), "%") {
-		return "", ""
-	}
-	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	if ip, err := netip.ParseAddr(host); err == nil {
-		host = ip.Unmap().String()
-	}
-	authority := host
-	if port := u.Port(); port != "" && port != "443" {
-		authority = net.JoinHostPort(host, port)
-	} else if strings.Contains(host, ":") {
-		authority = "[" + host + "]"
-	}
-	if host == "" {
-		return "", ""
-	}
-	return (&url.URL{Scheme: "https", Host: authority}).String(), host
 }
