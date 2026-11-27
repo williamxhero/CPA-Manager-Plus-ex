@@ -368,6 +368,19 @@ it('reads a snapshot on drawer open and only probes after an explicit click', as
   expect(matchRequests).toEqual([{ binding }]);
 });
 
+it('opens the drawer with a stale stored amount and its original timestamp', async () => {
+  const observedAtMs = 1700000000000;
+  const { fetch } = routes({
+    ...registered, stale: true,
+    lastSuccess: { queryStatus: 'success', currency: 'USD', amountDecimal: '8.25', observedAtMs },
+  }, matched);
+  await render();
+  expect(fetch.mock.calls.map(([, init]) => init.method)).toEqual(['GET']);
+  expect(text()).toContain('USD 8.25');
+  expect(text()).toContain('ai_providers.money_summary_stale');
+  expect(renderer!.root.findByType('time').props.dateTime).toBe(new Date(observedAtMs).toISOString());
+});
+
 it('only starts a balance refresh after clicking the manual button', async () => {
   const { fetch, refreshes } = routes(registered, matched);
   await render();
