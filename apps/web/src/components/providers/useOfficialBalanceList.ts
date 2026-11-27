@@ -24,27 +24,33 @@ export interface OfficialBalanceView {
   /** Raw decimal behind `text`; absent when the source has no countable amount. */
   amount?: string;
   pending?: boolean;
+  stale?: boolean;
+  observedAtMs?: number;
 }
 
 interface ObservedMoney {
   text: string;
   amount?: string;
+  observedAtMs?: number;
+  stale?: boolean;
 }
 
 function observationMoney(obs?: BalanceObservation): ObservedMoney | undefined {
   if (!obs || obs.queryStatus !== 'success') return undefined;
   const decimal = obs.amountDecimal;
   const wallet = formatBalanceText(obs.currency, decimal);
-  if (wallet && decimal) return { text: wallet, amount: decimal };
+  const observedAtMs = obs.observedAtMs;
+  if (wallet && decimal) return { text: wallet, amount: decimal, observedAtMs };
   const first = obs.balances?.[0];
   const listed = formatBalanceText(first?.currency, first?.total);
-  if (listed && first) return { text: listed, amount: first.total };
-  if (obs.nativeQuota?.state === 'unlimited') return { text: 'unlimited' };
+  if (listed && first) return { text: listed, amount: first.total, observedAtMs };
+  if (obs.nativeQuota?.state === 'unlimited') return { text: 'unlimited', observedAtMs };
   return undefined;
 }
 
-function statusMoney(status: OfficialBalanceStatus): ObservedMoney | undefined {
-  return observationMoney(status.lastSuccess) ?? observationMoney(status.attempt);
+function statusMoney(status: OfficialBalanceStatus): OfficialBalanceView | undefined {
+  const stored = observationMoney(status.lastSuccess);
+  return stored && { ...stored, stale: status.stale };
 }
 
 function isOfficialStatus(value: unknown): value is OfficialBalanceStatus {
@@ -105,11 +111,7 @@ export function useOfficialBalanceList(rows: ProviderRow[], config?: ProviderMon
       const collected = { ...cached?.views };
       const pending = { ...collected };
       for (const row of queue)
-        pending[row.key] = {
-          text: collected[row.key]?.text,
-          amount: collected[row.key]?.amount,
-          pending: true,
-        };
+        pending[row.key] = { ...collected[row.key], pending: true };
       setViews({ context: balanceContext, values: pending });
       const publish = (key: string, view: OfficialBalanceView) => {
         collected[key] = view;
@@ -132,7 +134,8 @@ export function useOfficialBalanceList(rows: ProviderRow[], config?: ProviderMon
             });
           });
           const query = `?binding=${encodeURIComponent(JSON.stringify(row.binding))}`;
-          let observed: ObservedMoney | undefined;
+          let observed: OfficialBalanceView | undefined;
+          let read = false;
           try {
             const status = await Promise.race([
               officialBalanceRequest<OfficialBalanceStatus>(
@@ -145,7 +148,8 @@ export function useOfficialBalanceList(rows: ProviderRow[], config?: ProviderMon
               ),
               canceled,
             ]);
-            observed = isOfficialStatus(status) ? statusMoney(status) : undefined;
+            read = isOfficialStatus(status);
+            observed = read ? statusMoney(status) : undefined;
           } catch {
             observed = undefined;
           } finally {
@@ -154,8 +158,8 @@ export function useOfficialBalanceList(rows: ProviderRow[], config?: ProviderMon
           }
           if (mounted) {
             // A failed read keeps the same connection's last observation visible.
-            const kept = observed ?? cached?.views[row.key];
-            publish(row.key, { text: kept?.text, amount: kept?.amount, pending: false });
+            const kept = read ? observed : cached?.views[row.key];
+            publish(row.key, { ...kept, stale: read || !kept?.text ? kept?.stale : true, pending: false });
           }
         }
       };
@@ -194,8 +198,9 @@ export function useOfficialBalanceList(rows: ProviderRow[], config?: ProviderMon
         const byResource = new Map<string, ObservedMoney>();
         for (const source of inventory.sources) {
           if (!source.request?.official) continue;
-          const observed = observationMoney(source.lastSuccess) ?? observationMoney(source.attempt);
-          if (!observed) continue;
+          const stored = observationMoney(source.lastSuccess);
+          if (!stored) continue;
+          const observed = { ...stored, stale: source.stale };
           for (const target of source.targets ?? []) {
             if (target.resource_id && !byResource.has(target.resource_id))
               byResource.set(target.resource_id, observed);
@@ -214,10 +219,15 @@ export function useOfficialBalanceList(rows: ProviderRow[], config?: ProviderMon
             ),
           ];
           const text = texts[0];
-          next[key] =
-            amounts.length === 1
-              ? { text, amount: amounts[0], pending: false }
-              : { text, pending: false };
+          const matching = observed.filter((item) => item?.text === text);
+          const times = [...new Set(matching.map((item) => item?.observedAtMs))];
+          next[key] = {
+            text,
+            amount: amounts.length === 1 ? amounts[0] : undefined,
+            observedAtMs: times.length === 1 ? times[0] : undefined,
+            stale: matching.some((item) => item?.stale),
+            pending: false,
+          };
         }
         officialInventoryCache.set(inventoryKey, { at: Date.now(), views: next });
         setInventoryViews({ context: inventoryContext, values: next });

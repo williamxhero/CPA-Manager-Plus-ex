@@ -16,6 +16,11 @@
   overflow-wrap: anywhere;
 }
 
+.observation {
+  display: block;
+  color: var(--text-secondary);
+}
+
 .amountPositive {
   color: $success-color;
 }

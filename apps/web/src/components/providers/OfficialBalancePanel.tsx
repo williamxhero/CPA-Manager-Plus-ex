@@ -245,6 +245,9 @@ export function OfficialBalancePanel({
   // Manager will drop a stored secret on an authority-changing PUT. The compact
   // drawer only saves first-time manual registrations; Manager arbitrates automatic apply.
   const canRegister = data?.version === 0 && !registeredAdapter && !data.configured;
+  const canPreviewMatch = balanceDrawer && data &&
+    (!data.configured || !data.managerDirectQuery || data.stale ||
+      !['ready', 'success', 'running'].includes(data.state));
   const suggested = !registeredAdapter && !edit.adapter ? proposal?.evidence : undefined;
   const selectedAdapter =
     edit.adapter ?? (balanceDrawer ? (registeredAdapter ?? suggested?.adapter ?? '') : defaultAdapter);
@@ -343,25 +346,7 @@ export function OfficialBalancePanel({
         return;
       }
       if (!isCurrent()) return;
-      const matching =
-        balanceDrawer &&
-        (!value.configured ||
-          !value.managerDirectQuery ||
-          value.stale ||
-          !['ready', 'success', 'running'].includes(value.state));
-      setView({ context, data: value, matching });
-      if (!matching) return;
-      try {
-        const suggestion = await matchOfficialBalance(
-          serviceBase,
-          key,
-          JSON.parse(bindingJSON) as BalanceBinding,
-          abort.signal
-        );
-        if (isCurrent()) setView({ context, data: value, match: suggestion });
-      } catch {
-        if (isCurrent()) setView({ context, data: value, matchError: true });
-      }
+      setView({ context, data: value });
     };
     if (usable) void load(base, managementKey);
     return () => {
@@ -371,13 +356,14 @@ export function OfficialBalancePanel({
     };
   }, [context, usable, base, managementKey, bindingJSON, balanceDrawer]);
 
-  const run = async (action: 'save' | 'query' | 'reload' | 'apply-match') => {
+  const run = async (action: 'save' | 'query' | 'reload' | 'preview-match' | 'apply-match') => {
     if (
       current.current !== context ||
       generation.current !== operationGeneration ||
       !usable ||
       !binding ||
-      busy ||
+      busy || view.matching ||
+      (action === 'preview-match' && !canPreviewMatch) ||
       (action === 'apply-match' && !canApplyMatch) ||
       (action === 'save' && balanceDrawer && !canSaveDrawer) ||
       (action !== 'reload' && (!data || readbackRequired || baselineRequired))
@@ -391,6 +377,18 @@ export function OfficialBalancePanel({
     const previous = data;
     let saved = !!readbackRequired;
     let result = match;
+    if (action === 'preview-match') {
+      setView({ context, data: previous, matching: true });
+      try {
+        const preview = await matchOfficialBalance(base, managementKey, binding, abort.signal);
+        if (current.current === context && !abort.signal.aborted)
+          setView({ context, data: previous, match: preview });
+      } catch {
+        if (current.current === context && !abort.signal.aborted)
+          setView({ context, data: previous, matchError: true });
+      }
+      return;
+    }
     setView({ context, data: previous, match, busy: true, readbackRequired, baselineRequired });
     try {
       if (action === 'apply-match') {
@@ -591,7 +589,26 @@ export function OfficialBalancePanel({
             </button>
           </>
         )}
-        {matching && <p role="status">正在自动匹配余额来源…</p>}
+        {data?.lastSuccess && (
+          <p role="status">
+            {data.lastSuccess.currency} {shownAmount(data.lastSuccess.amountDecimal)}
+            {data.stale && ' · ' + t('ai_providers.money_summary_stale')}
+            {!!data.lastSuccess.observedAtMs && (' · ' + t('ai_providers.money_summary_updated', {
+              time: formatDateTime(new Date(data.lastSuccess.observedAtMs), i18n?.language),
+            }))}
+          </p>
+        )}
+        {data?.configured && data.managerDirectQuery && (
+          <button type="button" disabled={controlsDisabled || matching} onClick={() => void run('query')}>
+            刷新余额
+          </button>
+        )}
+        {canPreviewMatch && !match && (
+          <button type="button" disabled={controlsDisabled || matching} onClick={() => void run('preview-match')}>
+            匹配余额来源
+          </button>
+        )}
+        {matching && <p role="status">正在匹配余额来源…</p>}
         {matchError && <p role="status">暂时无法自动匹配余额来源。</p>}
         {match?.status === 'unmatched' && (
           <div>

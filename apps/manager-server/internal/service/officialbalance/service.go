@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -373,13 +372,9 @@ func (s *Service) read(ctx context.Context, b Binding) (Status, error) {
 	if !ok {
 		return out, nil
 	}
-	var cfg Config
 	var obs balance.Observation
-	if json.Unmarshal([]byte(alt.Config), &cfg) != nil || json.Unmarshal([]byte(alt.LastSuccess), &obs) != nil {
+	if json.Unmarshal([]byte(alt.LastSuccess), &obs) != nil {
 		return out, nil
-	}
-	if cfg.BrowserSession != nil {
-		balance.ApplyPublishedNewAPIDisplay(ctx, cfg.BrowserSession.Origin, &obs)
 	}
 	if observationDisplayText(obs) == "" {
 		return out, nil
@@ -466,32 +461,7 @@ func (s *Service) readRecord(ctx context.Context, b Binding, r store.OfficialBal
 			out.Stale = true
 		}
 	}
-	projectPublishedNewAPI(ctx, &out)
 	return out, nil
-}
-
-func projectPublishedNewAPI(ctx context.Context, out *Status) {
-	if out.NewAPI != nil && out.NewAPI.Conversion != nil {
-		return
-	}
-	origin := ""
-	switch out.Adapter {
-	case balance.NewAPIBrowserSessionV1:
-		if out.BrowserSession == nil {
-			return
-		}
-		origin = out.BrowserSession.Origin
-	case balance.NewAPITokenUsageV1:
-		parsed, err := url.Parse(out.Endpoint)
-		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-			return
-		}
-		origin = parsed.Scheme + "://" + parsed.Host
-	default:
-		return
-	}
-	balance.ApplyPublishedNewAPIDisplay(ctx, origin, out.LastSuccess)
-	balance.ApplyPublishedNewAPIDisplay(ctx, origin, out.Attempt)
 }
 
 func webRequest(c Config) balance.WebRequest {
