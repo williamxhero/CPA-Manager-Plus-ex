@@ -41,7 +41,9 @@ explicitly reports a finite key, and carries `nativeQuotaState` (`finite` or
 is contract mismatch, not a match. Applying a token-usage match persists the
 typed read-only contract with match provenance
 (`instanceVersion=read-only-token-usage-matched-v1`); it is not an
-operator-confirmed instance version and enables no money conversion. An
+operator-confirmed instance version and enables no money conversion. The saved
+source contains no copied inference credential or ciphertext: each authorized
+query resolves the exact current bound key from Core and checks its origin. An
 unlimited key keeps `state=unlimited` with no remaining number, so a readback
 never turns its numeric placeholder into a balance.
 

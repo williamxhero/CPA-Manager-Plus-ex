@@ -35,6 +35,7 @@ func TestOfficialBalanceMatchNewAPITokenUsageLifecycle(t *testing.T) {
 	log.SetOutput(&logs)
 	defer log.SetOutput(logOutput)
 	var calls atomic.Int32
+	var moved atomic.Bool
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.URL.Path != balance.NewAPITokenUsagePath {
@@ -63,8 +64,12 @@ func TestOfficialBalanceMatchNewAPITokenUsageLifecycle(t *testing.T) {
 		case "/v8/management/resources":
 			io.WriteString(w, testSnapshotJSON)
 		case "/v8/management/config/api-keys/codex":
+			base := origin
+			if moved.Load() {
+				base = "https://other-relay.example.com"
+			}
 			json.NewEncoder(w).Encode([]any{
-				map[string]any{"base-url": origin + "/v1", "keys": []any{map[string]string{"resource-id": "44444444-4444-4444-8444-444444444444", "api-key": probeKey}}},
+				map[string]any{"base-url": base + "/v1", "keys": []any{map[string]string{"resource-id": "44444444-4444-4444-8444-444444444444", "api-key": probeKey}}},
 			})
 		default:
 			t.Errorf("unexpected Core read: %s", r.URL.Path)
@@ -160,6 +165,10 @@ func TestOfficialBalanceMatchNewAPITokenUsageLifecycle(t *testing.T) {
 	if st.Version != 1 || !st.Configured || st.State != "ready" || st.Adapter != balance.NewAPITokenUsageV1 || st.Endpoint != origin+balance.NewAPITokenUsagePath || st.LastSuccess != nil {
 		t.Fatalf("matched source not read back: %+v", st)
 	}
+	records, err := db.ListOfficialBalances(t.Context())
+	if err != nil || len(records) != 1 || records[0].Configured || records[0].SecretRef != "" {
+		t.Fatal("automatic token source persisted a duplicate credential")
+	}
 	if c := st.NewAPI; c == nil || !c.ProtocolConfirmed || c.InstanceVersion != balance.NewAPITokenUsageMatchedVersion || c.NativeUnit != "newapi_quota" || c.Auth != balance.NewAPIInferenceKeyReadOnlyV1 || c.UserID != "" || c.AccountScope != "" || c.Conversion != nil {
 		t.Fatalf("typed NewAPI contract not persisted: %+v", c)
 	}
@@ -199,8 +208,26 @@ func TestOfficialBalanceMatchNewAPITokenUsageLifecycle(t *testing.T) {
 	}
 	assertNoAmounts(rec.Body.String())
 
-	// An explicit manual contract takes precedence over later automatic writes.
+	// A current lookup at a different origin must never send the key to the
+	// stored old endpoint, even if a mock Core missed the version change.
+	moved.Store(true)
 	before := calls.Load()
+	rr = call("POST", balancePath, strings.TrimSuffix(binding, "}")+`,"version":1}`, 202)
+	testutil.DecodeJSON(t, rr, &job)
+	terminal = ""
+	for i := 0; i < 250; i++ {
+		terminal = call("GET", balancePath+"?job="+job.ID, "", 200).Body.String()
+		if !strings.Contains(terminal, `"state":"running"`) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !strings.Contains(terminal, "CREDENTIAL_RESOLVE_FAILED") || calls.Load() != before {
+		t.Fatal("origin drift did not fail closed before upstream acquisition")
+	}
+	moved.Store(false)
+
+	// An explicit manual contract takes precedence over later automatic writes.
 	call("PUT", balancePath, strings.TrimSuffix(binding, "}")+`,"version":1,"adapter":"`+balance.NewAPITokenUsageV1+`","endpoint":"`+origin+balance.NewAPITokenUsagePath+`","newAPI":{"protocolConfirmed":true,"instanceVersion":"operator-confirmed-synthetic-v1","auth":"inference-key-readonly-v1","nativeUnit":"newapi_quota"},"secret":"`+probeKey+`"}`, 200)
 	if out := match(true); out.Status != "matched" || out.Applied || out.ApplyReason != "manual_configuration" || calls.Load() <= before {
 		t.Fatalf("manual precedence: %+v", out)

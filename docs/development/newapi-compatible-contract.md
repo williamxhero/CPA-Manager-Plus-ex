@@ -177,9 +177,17 @@ Published [management auth](https://docs.newapi.pro/en/llms.mdx/api/management/a
 and [token usage](https://doc.newapi.pro/en/api/token-usage/) corroborate the
 distinction. IDs version this parser contract, **not** a claimed deployment.
 
-LiangReKui remains a NewAPI-branded candidate with unknown deployed version,
+At the time of the original #74 increment, LiangReKui was a NewAPI-branded candidate with unknown deployed version,
 authorization, account binding and units. Waw/Top/Kele protocols remain unknown.
 LAYSO's published docs provide no public balance REST. No operator contract for
 original OneAPI/custom JSON or independently authorized local session connector
-was supplied: none is implemented or claimed complete. No new platforms, real
-site/account/billing/inference probes or runtime changes are part of this stage.
+was supplied: none is implemented or claimed complete. That stage ran no live probes.
+
+For CPA #108, each of api-top.com, api.layso.ai, kele520.com and
+api.liangrekui.com returned HTTP 200 for its own bound bearer key on the
+read-only token-usage endpoint. The observed shape was a true code,
+`data.object=token_usage`, integer `total_available`, `total_granted` and
+`total_used` fields, and `unlimited_quota=true`. No account-wallet amount was
+proven. Tests share one sanitized fixture because all four shapes agree. Apply
+stores the protocol and source binding, not a duplicate credential; acquisition
+re-resolves the current bound key and refuses a changed origin.

@@ -44,6 +44,16 @@ type resolver struct {
 func (r resolver) ResolveCredential(ctx context.Context, ref string) (string, error) {
 	return r.store.ResolveOfficialBalanceSecret(ctx, r.id, r.version, ref)
 }
+
+type boundTokenResolver struct {
+	service  *Service
+	job      Job
+	endpoint string
+}
+
+func (r boundTokenResolver) ResolveCredential(ctx context.Context, _ string) (string, error) {
+	return r.service.boundTokenKey(ctx, r.job, r.endpoint)
+}
 func (s *Service) Start(ctx context.Context, q Query) (Job, error) {
 	started := time.Now()
 	if !s.verify(ctx, q.Binding) {
@@ -179,7 +189,11 @@ func (s *Service) run(job Job, st Status, flight, id string) {
 				webCancel()
 			}
 		} else {
-			obs, err = s.Querier.Query(ctx, balance.QueryTarget{DeepInfraPayer: s.Store.DeepInfraPayerReference, CredentialRef: record.SecretRef, Adapter: st.Adapter, EndpointURL: st.Endpoint, PrivateTargets: st.PrivateTargets, Timeout: budget - reserve, NewAPI: st.NewAPI, BrowserSession: st.BrowserSession, Volcengine: st.Volcengine, Aliyun: st.Aliyun}, resolver{s.Store, id, st.Version})
+			var credentials balance.CredentialResolver = resolver{s.Store, id, st.Version}
+			if usesBoundToken(st.Config) && st.Configured {
+				credentials = boundTokenResolver{s, job, st.Endpoint}
+			}
+			obs, err = s.Querier.Query(ctx, balance.QueryTarget{DeepInfraPayer: s.Store.DeepInfraPayerReference, CredentialRef: record.SecretRef, Adapter: st.Adapter, EndpointURL: st.Endpoint, PrivateTargets: st.PrivateTargets, Timeout: budget - reserve, NewAPI: st.NewAPI, BrowserSession: st.BrowserSession, Volcengine: st.Volcengine, Aliyun: st.Aliyun}, credentials)
 		}
 	}
 	// Fetch optional published NewAPI display metadata only during an authorized

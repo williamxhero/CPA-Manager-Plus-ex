@@ -286,6 +286,9 @@ func (s *Service) Configure(ctx context.Context, u Update) (Status, error) {
 	} else if u.BrowserSession != nil {
 		return Status{}, ErrInput
 	}
+	if usesBoundToken(u.Config) && (u.matchInventory == nil || u.Secret != "" || !u.ClearSecret) {
+		return Status{}, ErrInput
+	}
 	if u.Adapter == balance.NewAPIUserSelfV1 || u.Adapter == balance.NewAPITokenUsageV1 {
 		if balance.ValidateNewAPIContract(u.Adapter, u.NewAPI) != nil {
 			return Status{}, ErrInput
@@ -405,16 +408,16 @@ func (s *Service) readRecord(ctx context.Context, b Binding, r store.OfficialBal
 	// Decode into fresh storage: json.Unmarshal reuses slice backing arrays.
 	// Decoding into a Config pre-seeded with b would mutate the caller targets
 	// and erase the very version mismatch we must reject.
-	var stored Config
+	var stored storedSource
 	if json.Unmarshal([]byte(r.Config), &stored) != nil {
 		return Status{}, ErrInput
 	}
-	out.Config = stored
+	out.Config = stored.Config
 	if !sameAuthority(out.Binding, b) {
 		return Status{Config: Config{Binding: b, Version: r.Version}, State: "needs_configuration"}, nil
 	}
 	out.Binding = b
-	out.Configured = r.Configured
+	out.Configured = r.Configured || stored.AutomaticMatch && usesBoundToken(out.Config)
 	if out.Adapter == balance.LaysoBillingWebV1 {
 		// The complete typed contract is durable configuration. A fake secret
 		// must never be needed to make a web source appear configured.
@@ -432,7 +435,7 @@ func (s *Service) readRecord(ctx context.Context, b Binding, r store.OfficialBal
 		out.DirectQuery = out.Adapter == "deepseek" || out.Adapter == "deepinfra" || out.Adapter == balance.OpenAICompatUsageV1 || out.Adapter == balance.VolcengineAccountBalanceV20220101 && balance.ValidateVolcengineContract(out.Volcengine) == nil || out.Adapter == balance.AliyunPrepaidCashV20171214 && balance.ValidateAliyunContract(out.Aliyun) == nil || ((out.Adapter == balance.NewAPIUserSelfV1 || out.Adapter == balance.NewAPITokenUsageV1) && balance.ValidateNewAPIContract(out.Adapter, out.NewAPI) == nil) || (out.Adapter == balance.NewAPIBrowserSessionV1 && balance.ValidateBrowserSessionContract(out.BrowserSession, out.NewAPI) == nil)
 		if !out.DirectQuery {
 			out.State = "unsupported"
-		} else if r.Configured {
+		} else if out.Configured {
 			out.State = "ready"
 		}
 	}
