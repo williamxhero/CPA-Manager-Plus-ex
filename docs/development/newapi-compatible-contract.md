@@ -64,6 +64,19 @@ Without a conversion profile the result remains native-only. Untyped legacy
 currency/rate fields are rejected; only the profile below can enable money.
 Never assume 500000 quota/USD or infer a wallet from token allocation.
 
+## Automatic match provenance
+
+A successful read-only token-usage probe may persist this contract without
+operator input. That source uses `instanceVersion=read-only-token-usage-matched-v1`,
+`auth=inference-key-readonly-v1`, `nativeUnit=newapi_quota`, no user ID, no
+account scope and no conversion profile. The marker records observed probe
+evidence, not a vendor version or operator instance confirmation; the stored
+`automaticMatch` provenance and the match evidence remain the authority. An
+unlimited result stays `state=unlimited` with no remaining number, so numeric
+placeholders such as `total_available` never become money or native balance.
+Manual edits and user-PAT or browser-session contracts keep their explicit
+operator confirmation and are never overwritten by a later automatic apply.
+
 ## Optional explicit conversion contract
 
 Inside `newAPI`, an optional `conversion` object contains ALL these fields:

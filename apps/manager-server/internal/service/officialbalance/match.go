@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/balance"
 	rc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/resourcecapability"
 )
 
@@ -53,8 +54,14 @@ func (s *Service) ConfigureMatch(ctx context.Context, a MatchAccess, adapter, en
 	if a.inventory == nil || a.Credential == "" {
 		return ErrInput
 	}
+	config := Config{Binding: a.binding, Version: a.version, Adapter: adapter, Endpoint: endpoint}
+	if adapter == balance.NewAPITokenUsageV1 {
+		// Persist the typed read-only contract the probe proved. The marker is
+		// match provenance, not an operator-confirmed instance version.
+		config.NewAPI = balance.MatchedTokenUsageContract()
+	}
 	_, err := s.Configure(ctx, Update{
-		Config:         Config{Binding: a.binding, Version: a.version, Adapter: adapter, Endpoint: endpoint},
+		Config:         config,
 		Secret:         a.Credential,
 		matchInventory: a.inventory,
 	})

@@ -20,12 +20,15 @@ const (
 	NewAPIUserPATWithIDV1        = "user-pat-with-user-id-v1"
 	NewAPIUserPATV1              = "user-pat-v1"
 	NewAPITokenUsageV1           = "newapi-token-usage-v1"
+	NewAPITokenUsagePath         = "/api/usage/token/"
 	NewAPIInferenceKeyReadOnlyV1 = "inference-key-readonly-v1"
 )
 
 // NewAPIConfig is an explicit administrator-selected instance contract, not a
 // hostname heuristic. InstanceVersion records operator confirmation, not remote
-// version discovery. No session authentication or unit conversion is implied.
+// version discovery; the sole exception is the matched read-only token-usage
+// marker below, which records observed probe evidence and still asserts no
+// vendor version. No session authentication or unit conversion is implied.
 type NewAPIConfig struct {
 	Conversion        *NewAPIConversionProfile `json:"conversion,omitempty"`
 	AccountScope      string                   `json:"accountScope,omitempty"`
@@ -162,46 +165,19 @@ func QueryNewAPI(ctx context.Context, t QueryTarget, c NewAPIConfig, resolver Cr
 	if len(body) > maxResponseBodySize {
 		return fail("parse_error", "RESPONSE_TOO_LARGE")
 	}
-	if !newAPIUnambiguousJSON(body) {
-		return fail("parse_error", "INVALID_NEWAPI_RESPONSE")
-	}
-	var envelope struct {
-		Error   json.RawMessage `json:"error"`
-		Success *bool           `json:"success"`
-	}
-	if json.Unmarshal(body, &envelope) != nil || len(envelope.Error) > 0 && string(envelope.Error) != "null" || envelope.Success != nil && !*envelope.Success {
-		return fail("parse_error", "INVALID_NEWAPI_RESPONSE")
-	}
 	if t.Adapter == NewAPITokenUsageV1 {
-		var token struct {
-			Code *bool `json:"code"`
-			Data struct {
-				Object    string          `json:"object"`
-				Remaining json.RawMessage `json:"total_available"`
-				Unlimited *bool           `json:"unlimited_quota"`
-			} `json:"data"`
+		quota, code := parseNewAPITokenUsage(body)
+		if code != "" {
+			return fail("parse_error", code)
 		}
-		if json.Unmarshal(body, &token) != nil || token.Code == nil || !*token.Code || token.Data.Object != "token_usage" {
-			return fail("parse_error", "INVALID_NEWAPI_RESPONSE")
-		}
-		q := &NewAPINativeQuota{Unit: "newapi_quota", State: "unknown", Unlimited: token.Data.Unlimited}
-		if token.Data.Unlimited != nil {
-			if *token.Data.Unlimited {
-				q.State = "unlimited"
-			} else {
-				quota, ok := newAPIInt(token.Data.Remaining)
-				if !ok {
-					return fail("parse_error", "INVALID_NATIVE_QUOTA")
-				}
-				q.State = "finite"
-				q.Remaining = &quota
-			}
-		}
-		out.NativeQuota = q
+		out.NativeQuota = quota
 		out.Semantic = "key_remaining"
 		out.QueryStatus = "success"
 		out.ErrorCode = ""
 		return applyNewAPIConversion(out, c.Conversion)
+	}
+	if !validNewAPIEnvelope(body) {
+		return fail("parse_error", "INVALID_NEWAPI_RESPONSE")
 	}
 	var data struct {
 		Success *bool `json:"success"`
@@ -226,6 +202,62 @@ func QueryNewAPI(ctx context.Context, t QueryTarget, c NewAPIConfig, resolver Cr
 	out.QueryStatus = "success"
 	out.ErrorCode = ""
 	return applyNewAPIConversion(out, c.Conversion)
+}
+
+func validNewAPIEnvelope(body []byte) bool {
+	var envelope struct {
+		Error   json.RawMessage `json:"error"`
+		Success *bool           `json:"success"`
+	}
+	return newAPIUnambiguousJSON(body) && json.Unmarshal(body, &envelope) == nil &&
+		(len(envelope.Error) == 0 || string(envelope.Error) == "null") && (envelope.Success == nil || *envelope.Success)
+}
+
+// NewAPITokenUsageMatchedVersion is the contract marker an automatic match may
+// persist for the read-only token-usage endpoint. It is neither an operator
+// instance confirmation nor a discovered vendor version, and enables no money
+// conversion: only the observed fixed GET path, bearer key and native unit.
+const NewAPITokenUsageMatchedVersion = "read-only-token-usage-matched-v1"
+
+// MatchedTokenUsageContract is the typed contract proven by a successful
+// read-only token-usage probe. It keeps native quota as the only unit.
+func MatchedTokenUsageContract() *NewAPIConfig {
+	return &NewAPIConfig{
+		ProtocolConfirmed: true,
+		InstanceVersion:   NewAPITokenUsageMatchedVersion,
+		NativeUnit:        "newapi_quota",
+		Auth:              NewAPIInferenceKeyReadOnlyV1,
+	}
+}
+
+// Token limits are not account balances. In particular, an unlimited key can
+// report a numeric placeholder in total_available; never preserve it as quota.
+func parseNewAPITokenUsage(body []byte) (*NewAPINativeQuota, string) {
+	var token struct {
+		Code *bool `json:"code"`
+		Data struct {
+			Object    string          `json:"object"`
+			Remaining json.RawMessage `json:"total_available"`
+			Unlimited *bool           `json:"unlimited_quota"`
+		} `json:"data"`
+	}
+	if !validNewAPIEnvelope(body) || json.Unmarshal(body, &token) != nil || token.Code == nil || !*token.Code || token.Data.Object != "token_usage" {
+		return nil, "INVALID_NEWAPI_RESPONSE"
+	}
+	q := &NewAPINativeQuota{Unit: "newapi_quota", State: "unknown", Unlimited: token.Data.Unlimited}
+	if token.Data.Unlimited == nil {
+		return q, ""
+	}
+	if *token.Data.Unlimited {
+		q.State = "unlimited"
+		return q, ""
+	}
+	quota, ok := newAPIInt(token.Data.Remaining)
+	if !ok {
+		return nil, "INVALID_NATIVE_QUOTA"
+	}
+	q.State, q.Remaining = "finite", &quota
+	return q, ""
 }
 
 // Duplicate keys, including case-fold aliases accepted by encoding/json's
