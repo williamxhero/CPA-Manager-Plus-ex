@@ -39,23 +39,40 @@ type Candidate struct {
 }
 
 type Evidence struct {
-	Source    string    `json:"source"`
-	Host      string    `json:"host"`
-	Adapter   string    `json:"adapter"`
-	URL       string    `json:"url"`
-	Status    int       `json:"status"` // 0 means no HTTP response (including fingerprints).
-	Fields    []string  `json:"matchedFields"`
-	Timestamp time.Time `json:"timestamp"`
-	Score     int       `json:"score"`
-	Reason    string    `json:"reason,omitempty"`
+	Source           string    `json:"source"`
+	Host             string    `json:"host"`
+	Adapter          string    `json:"adapter"`
+	URL              string    `json:"url"`
+	Status           int       `json:"status"` // 0 means no HTTP response (including fingerprints).
+	Fields           []string  `json:"matchedFields"`
+	NativeQuotaState string    `json:"nativeQuotaState,omitempty"`
+	Timestamp        time.Time `json:"timestamp"`
+	Score            int       `json:"score"`
+	Reason           string    `json:"reason,omitempty"`
 }
 
 const threshold = 90
 
-var candidates = []struct{ adapter, path, exact, suffix string }{
+type probeCandidate struct{ adapter, path, exact, suffix string }
+
+var newAPITokenUsage = probeCandidate{adapter: balance.NewAPITokenUsageV1, path: balance.NewAPITokenUsagePath}
+
+var candidates = []probeCandidate{
 	{"deepseek", "/user/balance", "api.deepseek.com", "deepseek.com"},
 	{"deepinfra", "/payment/checklist", "api.deepinfra.com", "deepinfra.com"},
 	{balance.OpenAICompatUsageV1, balance.OpenAICompatUsagePath, "wawapii.com", ""},
+	newAPITokenUsage,
+}
+
+func probesForHost(host string) []probeCandidate {
+	switch host {
+	case "api-top.com", "api.layso.ai", "kele520.com", "api.liangrekui.com":
+		// Only the token endpoint has been verified with the bound keys on
+		// these hosts. This limits requests; it does not confer a match.
+		return []probeCandidate{newAPITokenUsage}
+	default:
+		return candidates
+	}
 }
 
 type Options struct {
@@ -162,16 +179,16 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 	defer m.hosts.release(lease)
 	var best Evidence
 	leaders := 0
-	for _, c := range candidates {
+	for _, c := range probesForHost(host) {
 		e := Evidence{Source: "probe", Host: host, Adapter: c.adapter, URL: origin + c.path, Fields: []string{}, Timestamp: time.Now().UTC()}
 		if !lease.wait(ctx, m.options.HostInterval) {
 			e.Reason = "probe_budget_exhausted"
 		} else {
 			e.Timestamp = time.Now().UTC()
-			p := balance.ProbeMonetarySource(ctx, c.adapter, e.URL, credential, m.options.Network)
-			e.Status, e.Fields, e.Reason = p.Status, p.Fields, p.Reason
+			p := balance.ProbeSource(ctx, c.adapter, e.URL, credential, m.options.Network)
+			e.Status, e.Fields, e.Reason, e.NativeQuotaState = p.Status, p.Fields, p.Reason, p.NativeQuotaState
 			if len(p.Fields) != 0 {
-				e.Score = 80 // successful status and valid monetary contract
+				e.Score = 80 // successful status and valid adapter contract
 				if p.JSON {
 					e.Score += 20
 				}

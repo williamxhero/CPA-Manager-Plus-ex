@@ -37,7 +37,7 @@ func ValidateAdapterSource(adapter, endpoint string, permits []string) error {
 	case NewAPIUserSelfV1, NewAPIBrowserSessionV1:
 		path = "/api/user/self"
 	case NewAPITokenUsageV1:
-		path = "/api/usage/token/"
+		path = NewAPITokenUsagePath
 	case OpenAICompatUsageV1:
 		path = OpenAICompatUsagePath
 	default:

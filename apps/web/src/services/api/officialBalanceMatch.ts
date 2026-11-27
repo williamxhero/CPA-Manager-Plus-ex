@@ -4,6 +4,7 @@ const paths = {
   deepseek: '/user/balance',
   deepinfra: '/payment/checklist',
   'openai-compat-usage-v1': '/v1/usage',
+  'newapi-token-usage-v1': '/api/usage/token/',
 } as const;
 type MatchAdapter = keyof typeof paths;
 const isMatchAdapter = (value: unknown): value is MatchAdapter =>
@@ -19,7 +20,12 @@ const matchedFields = new Set([
   'recent',
   'balance',
   'data.balance',
+  'code',
+  'data.object',
+  'data.unlimited_quota',
+  'data.total_available',
 ]);
+const nativeQuotaStates = new Set(['finite', 'unlimited']);
 const reasons = new Set([
   'match_busy',
   'access_unavailable',
@@ -47,6 +53,8 @@ export interface BalanceMatchEvidence {
   url: string;
   status: number;
   fields: string[];
+  // Native NewAPI quota state; never a converted money amount.
+  nativeQuotaState?: 'finite' | 'unlimited';
   reason?: string;
 }
 export type BalanceMatch =
@@ -63,15 +71,28 @@ const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
 
 function readEvidence(value: unknown): BalanceMatchEvidence | undefined {
-  const { source, adapter, url, status, matchedFields: fields, reason } = record(value);
+  const {
+    source,
+    adapter,
+    url,
+    status,
+    matchedFields: fields,
+    nativeQuotaState,
+    reason,
+  } = record(value);
   if (
     (source !== 'probe' && source !== 'fingerprint') ||
     !isMatchAdapter(adapter) ||
     typeof url !== 'string' ||
     typeof status !== 'number' ||
     !Number.isInteger(status) ||
-    (status !== 0 && (status < 100 || status > 599))
+    (status !== 0 && (status < 100 || status > 599)) ||
+    (nativeQuotaState !== undefined &&
+      (typeof nativeQuotaState !== 'string' || !nativeQuotaStates.has(nativeQuotaState)))
   )
+    return;
+  // The native quota state belongs to the read-only NewAPI token contract only.
+  if (adapter === 'newapi-token-usage-v1' ? nativeQuotaState === undefined : nativeQuotaState)
     return;
   try {
     // Manager supplies a credential-free origin and a fixed adapter path.
@@ -88,6 +109,7 @@ function readEvidence(value: unknown): BalanceMatchEvidence | undefined {
             (field): field is string => typeof field === 'string' && matchedFields.has(field)
           )
         : [],
+      ...(nativeQuotaState ? { nativeQuotaState: nativeQuotaState as 'finite' | 'unlimited' } : {}),
       reason: safeReason(reason),
     };
   } catch {
