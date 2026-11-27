@@ -31,19 +31,24 @@ func DefaultRuntimeControls() RuntimeControls {
 }
 
 func LoadRuntimeControls(ctx context.Context, db *sql.DB) (RuntimeControls, error) {
+	controls, _, err := FindRuntimeControls(ctx, db)
+	return controls, err
+}
+
+func FindRuntimeControls(ctx context.Context, db *sql.DB) (RuntimeControls, bool, error) {
 	var raw string
 	err := db.QueryRowContext(ctx, "select value from settings where key = ?", runtimeControlsKey).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return DefaultRuntimeControls(), nil
+		return DefaultRuntimeControls(), false, nil
 	}
 	if err != nil {
-		return RuntimeControls{}, err
+		return RuntimeControls{}, false, err
 	}
 	controls := DefaultRuntimeControls()
 	if err := json.Unmarshal([]byte(raw), &controls); err != nil {
-		return RuntimeControls{}, err
+		return RuntimeControls{}, false, err
 	}
-	return normalizeRuntimeControls(controls), nil
+	return normalizeRuntimeControls(controls), true, nil
 }
 
 func SaveRuntimeControls(ctx context.Context, db *sql.DB, controls RuntimeControls) error {

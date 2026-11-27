@@ -473,6 +473,34 @@ const assertReadOnly = (calls: [string, RequestInit?][]) => {
   expect(calls.filter(([, init]) => init?.method === 'POST' || init?.method === 'PUT')).toEqual([]);
 };
 
+it('loads only stored status even when overdue and shows the stale amount and observation time', async () => {
+  vi.useFakeTimers();
+  const observedAtMs = 1700000000000;
+  const fetcher = vi.fn(async (url: string, _init?: RequestInit) =>
+    isStatus(url) ? Response.json({
+      adapter: 'deepinfra', stale: true, nextPeriodicCheckMs: observedAtMs + 1000,
+      attempt: { queryStatus: 'network_error', observedAtMs: observedAtMs + 2000 },
+      lastSuccess: { queryStatus: 'success', currency: 'USD', amountDecimal: '3.75', observedAtMs },
+    }) : Response.json({})
+  );
+  vi.stubGlobal('fetch', fetcher);
+  await act(async () => { view = create(<ProviderTable {...props} />); });
+  expect(text()).toContain('USD 3.75');
+  expect(text()).toContain('陈旧');
+  const times = view!.root.findAllByType('time');
+  expect(times.map(({ props }) => props.dateTime)).toEqual(Array(2).fill(new Date(observedAtMs).toISOString()));
+  await act(async () => {
+    view!.unmount();
+    await vi.advanceTimersByTimeAsync(15_001);
+    view = create(<ProviderTable {...props} />);
+  });
+  await act(async () => {});
+  expect(fetcher.mock.calls.filter(([url]) => isStatus(url)).map(([, init]) => init?.method))
+    .toEqual(['GET', 'GET', 'GET', 'GET']);
+  expect(fetcher.mock.calls.some(([url]) => isInventory(url) || url.includes('job=') || url.endsWith('/match'))).toBe(false);
+  assertReadOnly(fetcher.mock.calls);
+});
+
 it('shows rounded legacy balances without writing or clearing legacy holds', async () => {
   const patch = vi.spyOn(apiClient, 'patch').mockResolvedValue({});
   try {

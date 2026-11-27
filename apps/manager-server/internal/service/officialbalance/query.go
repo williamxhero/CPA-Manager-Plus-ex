@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -181,6 +182,11 @@ func (s *Service) run(job Job, st Status, flight, id string) {
 			obs, err = s.Querier.Query(ctx, balance.QueryTarget{DeepInfraPayer: s.Store.DeepInfraPayerReference, CredentialRef: record.SecretRef, Adapter: st.Adapter, EndpointURL: st.Endpoint, PrivateTargets: st.PrivateTargets, Timeout: budget - reserve, NewAPI: st.NewAPI, BrowserSession: st.BrowserSession, Volcengine: st.Volcengine, Aliyun: st.Aliyun}, resolver{s.Store, id, st.Version})
 		}
 	}
+	// Fetch optional published NewAPI display metadata only during an authorized
+	// acquisition. The final observation, including its amount, is stored once.
+	if err == nil {
+		projectPublishedNewAPI(ctx, st.Config, &obs)
+	}
 	// Revalidate full Core scope/versions, even after failures; no cached authority.
 	finishCtx := ctx
 	if st.Adapter == balance.LaysoBillingWebV1 {
@@ -232,6 +238,29 @@ func (s *Service) run(job Job, st Status, flight, id string) {
 
 // Only the native official funding reads may enqueue the admission event.
 // DeepInfra can also return a successful display-only balance.
+func projectPublishedNewAPI(ctx context.Context, cfg Config, obs *balance.Observation) {
+	if cfg.NewAPI != nil && cfg.NewAPI.Conversion != nil {
+		return
+	}
+	var origin string
+	switch cfg.Adapter {
+	case balance.NewAPIBrowserSessionV1:
+		if cfg.BrowserSession == nil {
+			return
+		}
+		origin = cfg.BrowserSession.Origin
+	case balance.NewAPITokenUsageV1:
+		parsed, err := url.Parse(cfg.Endpoint)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return
+		}
+		origin = parsed.Scheme + "://" + parsed.Host
+	default:
+		return
+	}
+	balance.ApplyPublishedNewAPIDisplay(ctx, origin, obs)
+}
+
 func mandatoryFundingCompletion(st Status, obs balance.Observation) bool {
 	if obs.QueryStatus != "success" {
 		return false

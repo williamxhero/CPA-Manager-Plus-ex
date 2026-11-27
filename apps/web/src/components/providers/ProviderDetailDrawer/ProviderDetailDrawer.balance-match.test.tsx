@@ -108,6 +108,9 @@ const endpoint = () => endpointField().props.value;
 const button = (label: string) =>
   renderer!.root.findAllByType('button').find((node) => node.children.includes(label));
 const applyButton = () => button('应用自动匹配');
+const preview = async () => {
+  await act(async () => button('匹配余额来源')!.props.onClick());
+};
 const render = async (open = true) => {
   await act(async () => {
     renderer = create(drawer(open));
@@ -129,6 +132,7 @@ const routes = (
 ) => {
   const matchRequests: unknown[] = [];
   const saves: unknown[] = [];
+  const refreshes: unknown[] = [];
   let appliedOnce = false;
   const fetch = vi.fn(async (url: string, init: RequestInit) => {
     const parsed = new URL(url);
@@ -148,11 +152,15 @@ const routes = (
         saves.push(JSON.parse(String(init.body)));
         return Response.json(readback);
       }
+      if (init.method === 'POST') {
+        refreshes.push(JSON.parse(String(init.body)));
+        return Response.json({ state: 'complete', status: readback });
+      }
     }
     throw new Error('unexpected balance request');
   });
   vi.stubGlobal('fetch', fetch);
-  return { fetch, matchRequests, saves };
+  return { fetch, matchRequests, saves, refreshes };
 };
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -175,6 +183,7 @@ it('prefills a match with safe evidence and applies using only the issued bindin
     }
   );
   await render();
+  await preview();
   expect(matchRequests).toEqual([{ binding }]);
   expect(protocol()).toBe(evidence.adapter);
   expect(protocolSelect().props.disabled).not.toBe(true);
@@ -209,6 +218,7 @@ it('saves edited match fields only on explicit save and uses only the supplied q
     endpoint: manualEndpoint,
   });
   await render();
+  await preview();
   expect(endpointField().props.onChange).toBeTypeOf('function');
   act(() => endpointField().props.onChange({ target: { value: '' } }));
   expect(endpoint()).toBe('');
@@ -267,6 +277,7 @@ it('shows unmatched candidates with their HTTP statuses and failure reasons', as
     ],
   });
   await render();
+  await preview();
   expect(matchRequests).toEqual([{ binding }]);
   for (const label of [
     '未匹配',
@@ -300,6 +311,7 @@ it('drops non-contract fields, URLs with userinfo, and raw failure text', async 
     ],
   });
   await render();
+  await preview();
   const list = renderer!.root.findByProps({ 'aria-label': '探测候选' });
   expect(list.findAllByType('li')).toHaveLength(1);
   expect(text()).toContain('data.balance');
@@ -323,6 +335,7 @@ it('previews a stale source without overwriting it and honors Manager manual pre
     applyReason: 'manual_configuration',
   });
   await render();
+  await preview();
   expect(protocol()).toBe(manual.adapter);
   expect(protocolSelect().props.disabled).toBe(true);
   expect(endpoint()).toBe(manual.endpoint);
@@ -340,14 +353,28 @@ it('previews a stale source without overwriting it and honors Manager manual pre
   expect(applyButton()).toBeUndefined();
 });
 
-it('does not request matching on page load even when a balance drawer has a row but is closed', async () => {
+it('reads a snapshot on drawer open and only probes after an explicit click', async () => {
   const { fetch, matchRequests } = routes(baseline, matched);
   await render(false);
   expect(fetch).not.toHaveBeenCalled();
   await act(async () => {
     renderer!.update(drawer());
   });
+  expect(fetch.mock.calls.map(([, init]) => init.method)).toEqual(['GET']);
+  expect(matchRequests).toEqual([]);
+  await act(async () => {
+    button('匹配余额来源')!.props.onClick();
+  });
   expect(matchRequests).toEqual([{ binding }]);
+});
+
+it('only starts a balance refresh after clicking the manual button', async () => {
+  const { fetch, refreshes } = routes(registered, matched);
+  await render();
+  expect(fetch.mock.calls.map(([, init]) => init.method)).toEqual(['GET']);
+  await act(async () => button('刷新余额')!.props.onClick());
+  expect(fetch.mock.calls.map(([, init]) => init.method)).toEqual(['GET', 'POST']);
+  expect(refreshes).toEqual([{ ...binding, version: registered.version }]);
 });
 
 it('ignores a late match response after the drawer closes', async () => {
@@ -362,6 +389,7 @@ it('ignores a late match response after the drawer closes', async () => {
   });
   vi.stubGlobal('fetch', fetch);
   await render();
+  await preview();
   expect(fetch.mock.calls.map(([, init]) => init.method)).toEqual(['GET', 'POST']);
   const signal = fetch.mock.calls[1][1].signal!;
   await act(async () => {

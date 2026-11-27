@@ -10,6 +10,10 @@ func (s *Store) LoadRuntimeControls(ctx context.Context) (setting.RuntimeControl
 	return setting.LoadRuntimeControls(ctx, s.db)
 }
 
+func (s *Store) FindRuntimeControls(ctx context.Context) (setting.RuntimeControls, bool, error) {
+	return setting.FindRuntimeControls(ctx, s.db)
+}
+
 func (s *Store) SaveRuntimeControls(ctx context.Context, controls setting.RuntimeControls) error {
 	return setting.SaveRuntimeControls(ctx, s.db, controls)
 }
