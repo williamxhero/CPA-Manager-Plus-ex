@@ -250,8 +250,6 @@ func (s *Service) run(job Job, st Status, flight, id string) {
 	}
 }
 
-// Only the native official funding reads may enqueue the admission event.
-// DeepInfra can also return a successful display-only balance.
 func projectPublishedNewAPI(ctx context.Context, cfg Config, obs *balance.Observation) {
 	if cfg.NewAPI != nil && cfg.NewAPI.Conversion != nil {
 		return
@@ -275,6 +273,8 @@ func projectPublishedNewAPI(ctx context.Context, cfg Config, obs *balance.Observ
 	balance.ApplyPublishedNewAPIDisplay(ctx, origin, obs)
 }
 
+// Only the native official funding reads may enqueue the admission event.
+// DeepInfra can also return a successful display-only balance.
 func mandatoryFundingCompletion(st Status, obs balance.Observation) bool {
 	if obs.QueryStatus != "success" {
 		return false

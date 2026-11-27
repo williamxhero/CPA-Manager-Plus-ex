@@ -27,7 +27,7 @@ import {
 } from './VolcengineBalanceFields';
 import { AliyunBalanceFields, type AliyunBillingCredentials } from './AliyunBalanceFields';
 import { WebBalanceFields, WebBalanceObservation } from './WebBalanceFields';
-import { formatBalanceAmount } from '@/utils/quota/formatBalanceAmount';
+import { formatBalanceAmount, formatBalanceText } from '@/utils/quota/formatBalanceAmount';
 import styles from './OfficialBalancePanel.module.scss';
 
 function MatchEvidence({ evidence }: { evidence: BalanceMatchEvidence }) {
@@ -62,7 +62,7 @@ async function readBalanceStatus(
   );
   if (!balanceDrawer) return value;
   // The compact drawer has no credential editor and needs only public source metadata.
-  const { version, adapter, endpoint, configured, state, managerDirectQuery, stale } = value;
+  const { version, adapter, endpoint, configured, state, managerDirectQuery, stale, lastSuccess } = value;
   return {
     ...(JSON.parse(bindingJSON) as BalanceBinding),
     version,
@@ -74,6 +74,16 @@ async function readBalanceStatus(
     coreQuery: false,
     coreGate: false,
     stale,
+    lastSuccess: lastSuccess?.queryStatus === 'success' ? {
+      queryStatus: lastSuccess.queryStatus,
+      currency: lastSuccess.currency,
+      amountDecimal: lastSuccess.amountDecimal,
+      balances: lastSuccess.balances?.slice(0, 1),
+      observedAtMs: lastSuccess.observedAtMs,
+      ...(lastSuccess.nativeQuota?.state === 'unlimited' ? {
+        nativeQuota: { state: 'unlimited', unit: lastSuccess.nativeQuota.unit },
+      } : {}),
+    } : undefined,
   };
 }
 
@@ -524,6 +534,13 @@ export function OfficialBalancePanel({
     const matchError = viewIsCurrent && view.matchError;
     const matching = viewIsCurrent && view.matching;
     const error = viewIsCurrent && view.error;
+    const success = data?.lastSuccess;
+    const wallet = success?.balances?.[0];
+    const storedAmount = formatBalanceText(success?.currency, success?.amountDecimal) ??
+      formatBalanceText(wallet?.currency, wallet?.total) ??
+      (success?.nativeQuota?.state === 'unlimited' ? 'unlimited' : undefined);
+    const storedTime = success?.observedAtMs ? new Date(success.observedAtMs) : undefined;
+    const hasStoredTime = storedTime && Number.isFinite(storedTime.getTime());
     return (
       <section className={styles.balanceDrawer} aria-label="官方余额" aria-busy={busy || matching}>
         {!usable && <p role="status">需完整、已核实的来源身份，才能匹配余额来源。</p>}
@@ -589,13 +606,15 @@ export function OfficialBalancePanel({
             </button>
           </>
         )}
-        {data?.lastSuccess && (
+        {storedAmount && (
           <p role="status">
-            {data.lastSuccess.currency} {shownAmount(data.lastSuccess.amountDecimal)}
-            {data.stale && ' · ' + t('ai_providers.money_summary_stale')}
-            {!!data.lastSuccess.observedAtMs && (' · ' + t('ai_providers.money_summary_updated', {
-              time: formatDateTime(new Date(data.lastSuccess.observedAtMs), i18n?.language),
-            }))}
+            {storedAmount}
+            {data?.stale && ' · ' + t('ai_providers.money_summary_stale')}
+            {hasStoredTime && (
+              <> · <time dateTime={storedTime.toISOString()}>
+                {t('ai_providers.money_summary_updated', { time: formatDateTime(storedTime, i18n?.language) })}
+              </time></>
+            )}
           </p>
         )}
         {data?.configured && data.managerDirectQuery && (
