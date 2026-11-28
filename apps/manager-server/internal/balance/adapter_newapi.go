@@ -20,6 +20,7 @@ const (
 	NewAPIUserPATWithIDV1        = "user-pat-with-user-id-v1"
 	NewAPIUserPATV1              = "user-pat-v1"
 	NewAPITokenUsageV1           = "newapi-token-usage-v1"
+	NewAPITokenUsagePath         = "/api/usage/token/"
 	NewAPIInferenceKeyReadOnlyV1 = "inference-key-readonly-v1"
 )
 
@@ -162,46 +163,19 @@ func QueryNewAPI(ctx context.Context, t QueryTarget, c NewAPIConfig, resolver Cr
 	if len(body) > maxResponseBodySize {
 		return fail("parse_error", "RESPONSE_TOO_LARGE")
 	}
-	if !newAPIUnambiguousJSON(body) {
-		return fail("parse_error", "INVALID_NEWAPI_RESPONSE")
-	}
-	var envelope struct {
-		Error   json.RawMessage `json:"error"`
-		Success *bool           `json:"success"`
-	}
-	if json.Unmarshal(body, &envelope) != nil || len(envelope.Error) > 0 && string(envelope.Error) != "null" || envelope.Success != nil && !*envelope.Success {
-		return fail("parse_error", "INVALID_NEWAPI_RESPONSE")
-	}
 	if t.Adapter == NewAPITokenUsageV1 {
-		var token struct {
-			Code *bool `json:"code"`
-			Data struct {
-				Object    string          `json:"object"`
-				Remaining json.RawMessage `json:"total_available"`
-				Unlimited *bool           `json:"unlimited_quota"`
-			} `json:"data"`
-		}
-		if json.Unmarshal(body, &token) != nil || token.Code == nil || !*token.Code || token.Data.Object != "token_usage" {
-			return fail("parse_error", "INVALID_NEWAPI_RESPONSE")
-		}
-		q := &NewAPINativeQuota{Unit: "newapi_quota", State: "unknown", Unlimited: token.Data.Unlimited}
-		if token.Data.Unlimited != nil {
-			if *token.Data.Unlimited {
-				q.State = "unlimited"
-			} else {
-				quota, ok := newAPIInt(token.Data.Remaining)
-				if !ok {
-					return fail("parse_error", "INVALID_NATIVE_QUOTA")
-				}
-				q.State = "finite"
-				q.Remaining = &quota
-			}
+		q, code := parseNewAPITokenQuota(body)
+		if code != "" {
+			return fail("parse_error", code)
 		}
 		out.NativeQuota = q
 		out.Semantic = "key_remaining"
 		out.QueryStatus = "success"
 		out.ErrorCode = ""
 		return applyNewAPIConversion(out, c.Conversion)
+	}
+	if !validNewAPIEnvelope(body) {
+		return fail("parse_error", "INVALID_NEWAPI_RESPONSE")
 	}
 	var data struct {
 		Success *bool `json:"success"`
@@ -226,6 +200,53 @@ func QueryNewAPI(ctx context.Context, t QueryTarget, c NewAPIConfig, resolver Cr
 	out.QueryStatus = "success"
 	out.ErrorCode = ""
 	return applyNewAPIConversion(out, c.Conversion)
+}
+
+func validNewAPIEnvelope(body []byte) bool {
+	if !newAPIUnambiguousJSON(body) {
+		return false
+	}
+	var envelope struct {
+		Error   json.RawMessage `json:"error"`
+		Success *bool           `json:"success"`
+	}
+	if json.Unmarshal(body, &envelope) != nil || len(envelope.Error) > 0 && string(envelope.Error) != "null" || envelope.Success != nil && !*envelope.Success {
+		return false
+	}
+	return true
+}
+
+// parseNewAPITokenQuota is shared by explicit queries and matcher discovery.
+// A numeric placeholder on an unlimited token is not an allowance.
+func parseNewAPITokenQuota(body []byte) (*NewAPINativeQuota, string) {
+	if !validNewAPIEnvelope(body) {
+		return nil, "INVALID_NEWAPI_RESPONSE"
+	}
+	var token struct {
+		Code *bool `json:"code"`
+		Data struct {
+			Object    string          `json:"object"`
+			Remaining json.RawMessage `json:"total_available"`
+			Unlimited *bool           `json:"unlimited_quota"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &token) != nil || token.Code == nil || !*token.Code || token.Data.Object != "token_usage" {
+		return nil, "INVALID_NEWAPI_RESPONSE"
+	}
+	q := &NewAPINativeQuota{Unit: "newapi_quota", State: "unknown", Unlimited: token.Data.Unlimited}
+	if token.Data.Unlimited != nil {
+		if *token.Data.Unlimited {
+			q.State = "unlimited"
+		} else {
+			quota, ok := newAPIInt(token.Data.Remaining)
+			if !ok {
+				return nil, "INVALID_NATIVE_QUOTA"
+			}
+			q.State = "finite"
+			q.Remaining = &quota
+		}
+	}
+	return q, ""
 }
 
 // Duplicate keys, including case-fold aliases accepted by encoding/json's

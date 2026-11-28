@@ -2,6 +2,7 @@ package balance
 
 import (
 	"errors"
+	"net"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -35,9 +36,9 @@ func ValidateAdapterSource(adapter, endpoint string, permits []string) error {
 	case "deepinfra":
 		path = "/payment/checklist"
 	case NewAPIUserSelfV1, NewAPIBrowserSessionV1:
-		path = "/api/user/self"
+		path = NewAPIBrowserSessionPath
 	case NewAPITokenUsageV1:
-		path = "/api/usage/token/"
+		path = NewAPITokenUsagePath
 	case OpenAICompatUsageV1:
 		path = OpenAICompatUsagePath
 	default:
@@ -54,6 +55,28 @@ func ValidateAdapterSource(adapter, endpoint string, permits []string) error {
 		}
 	}
 	return nil
+}
+
+// HTTPSOrigin strips request paths and rejects userinfo, query, and fragments.
+func HTTPSOrigin(raw string) (string, string) {
+	u, err := url.Parse(raw)
+	if err != nil || len(raw) > 2048 || u.Scheme != "https" || u.Hostname() == "" || u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") || strings.Contains(u.Hostname(), "%") {
+		return "", ""
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		host = ip.Unmap().String()
+	}
+	authority := host
+	if port := u.Port(); port != "" && port != "443" {
+		authority = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		authority = "[" + host + "]"
+	}
+	if host == "" {
+		return "", ""
+	}
+	return (&url.URL{Scheme: "https", Host: authority}).String(), host
 }
 
 // Conservative egress classes, not a routability heuristic. In particular
