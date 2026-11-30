@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "canonical": {
     "repository": "williamxhero/CPA-Qwen",
-    "commit": "ff5d5728f66790934c27c8561b644934c70ee9be",
-    "tree": "28864675e0f07b92f400417a9b58cce839774e69",
+    "commit": "b93dc48fed135ca2574a42034bc6abfe590ae216",
+    "tree": "33d788d19c3226a0114e28919188b1eb9c5cdea1",
     "files": {
       ".gitignore": "02aaadefae3ee99f09f99130b593066da82ba384ee4b0a179dd7da6645432fff",
       "AGENTS.md": "fa5d8ded600621f07de38e082ea39687ac7b90eb121272195a36a04fde46bf82",
@@ -133,7 +133,7 @@
       "ops/refresh-qwen-quota.md": "d8b14d86ad8b6eb54acde0aa7fa4d07dd6f5d65175b80af07255939c079ecea0",
       "ops/refresh-qwen-quota.ps1": "c19fd90b483f530ee8086107da9a2979fca7347a11e1b670ac3058eddf24b06b",
       "ops/tests/install-qwen-quota-refresh.test.ps1": "7e451a96db24b6b03d45784a377c33a6414fea078a395f5ccd1df6d8c9c6214e",
-      "ops/tests/refresh-qwen-quota.test.ps1": "1eaac353161562e0e44a81a02bde72a95e2d864e8954bcd0787b684e5fedde30",
+      "ops/tests/refresh-qwen-quota.test.ps1": "651bf2e4cc464852eef1ef9b7e56b6f5107167fc4c0e4b057c76a9909be56921",
       "resources/embed.go": "1476ad76b3d3ff407cb57a490d721e4fadc79773f1934d4c20558199b9e5d18a",
       "resources/logo.svg": "3cf4734407fa5ad8998b827b274349d7a5dba294d1f1c450198811c0a0841db8",
       "resources/quota_page.html": "15a4681e6e1c9037db75b4543e996e9120f9eb58543ceaed630768ba56f114bd",
