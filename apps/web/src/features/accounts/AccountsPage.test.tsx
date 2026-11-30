@@ -41,6 +41,7 @@ import type {
 import { copyToClipboard } from '@/utils/clipboard';
 import {
   buildQuotaCredentialIdentity,
+  getCodexPlanCredentialKey,
   getQuotaCredentialStoreKey,
 } from '@/utils/quota/credentialScope';
 import {
@@ -252,6 +253,12 @@ const makeCodexFile = (name: string, authIndex: string, account: string): AuthFi
     priority: 0,
     disabled: false,
   }) as AuthFileItem;
+
+const makeExplicitPlusObservation = (file: AuthFileItem, now: number) => {
+  const credentialKey = getCodexPlanCredentialKey(file);
+  if (!credentialKey) throw new Error('Expected an identified Codex credential');
+  return { credentialKey, planType: 'plus', requestedAtMs: now - 1, observedAtMs: now };
+};
 
 const CODEX_MAIN_MODEL = 'gpt-5.6-sol';
 const CODEX_MAIN_SCOPE = { kind: 'family', key: 'codex_main', complete: true } as const;
@@ -9653,23 +9660,26 @@ describe('AccountsPage replacement flows', () => {
       makeCodexFile('later.json', 'auth-later', 'later@example.com'),
       makeCodexFile('sooner.json', 'auth-sooner', 'sooner@example.com'),
       makeCodexFile('unknown.json', 'auth-unknown', 'unknown@example.com'),
-    ];
+    ].map((file) => ({ ...file, account_id: `workspace-${file.authIndex}` }));
     mocks.quotaState.codexQuota = {
       ...buildCredentialScopedQuotaRecord(mocks.files[0], {
         status: 'success',
         planType: 'plus',
+        explicitPlanObservation: makeExplicitPlusObservation(mocks.files[0], now),
         windows: [{ id: 'weekly', label: 'Weekly', usedPercent: 10, resetLabel: '2026-01-10' }],
         subscriptionActiveUntil: now + 20 * 86_400_000,
       }),
       ...buildCredentialScopedQuotaRecord(mocks.files[1], {
         status: 'success',
         planType: 'plus',
+        explicitPlanObservation: makeExplicitPlusObservation(mocks.files[1], now),
         windows: [{ id: 'weekly', label: 'Weekly', usedPercent: 10, resetLabel: '2026-01-10' }],
         subscriptionActiveUntil: now + 3 * 86_400_000,
       }),
       ...buildCredentialScopedQuotaRecord(mocks.files[2], {
         status: 'success',
         planType: 'plus',
+        explicitPlanObservation: makeExplicitPlusObservation(mocks.files[2], now),
         windows: [{ id: 'weekly', label: 'Weekly', usedPercent: 10, resetLabel: '2026-01-10' }],
       }),
     };
@@ -11524,16 +11534,32 @@ describe('AccountsPage replacement flows', () => {
   });
 
   it('renders plan presentation in main list card', async () => {
-    const file = mocks.files[0];
+    const file = { ...mocks.files[0], account_id: 'card-workspace' };
+    mocks.files = [file];
     const selectionKey = getAuthFileSelectionKey(file);
     mocks.quotaState.codexQuota = buildCredentialScopedQuotaRecord(file, {
       status: 'success',
       planType: 'plus',
+      explicitPlanObservation: makeExplicitPlusObservation(file, Date.now()),
       windows: [],
     });
     const renderer = await renderAccountsPage();
     const card = findAccountCardByKey(renderer, selectionKey);
     expect(readText(card)).toContain('Plus');
+  });
+
+  it('does not render raw quota plan as the Codex card plan without evidence', async () => {
+    const file = { ...mocks.files[0], account_id: 'card-workspace' };
+    mocks.files = [file];
+    mocks.quotaState.codexQuota = buildCredentialScopedQuotaRecord(file, {
+      status: 'success',
+      planType: 'plus',
+      windows: [],
+    });
+
+    const renderer = await renderAccountsPage();
+    const card = findAccountCardByKey(renderer, getAuthFileSelectionKey(file));
+    expect(readText(card)).not.toContain('Plus');
   });
 
   it('keeps a details-only quota region openable when only model quota exists', async () => {
