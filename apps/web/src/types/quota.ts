@@ -409,7 +409,7 @@ export interface CodexPlanObservation {
 }
 
 export interface CodexQuotaState extends CredentialScopedQuotaState {
-  explicitPlanObservation?: CodexPlanObservation;
+  explicitPlanObservation?: CodexPlanObservation & { credentialKey: string };
   status: 'idle' | 'loading' | 'success' | 'error';
   windows: CodexQuotaWindow[];
   quotaInventoryObserved?: boolean;

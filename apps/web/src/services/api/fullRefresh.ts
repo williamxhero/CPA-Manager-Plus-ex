@@ -122,6 +122,7 @@ export async function refreshCredentialSource(
     undefined,
     signal
   );
+  signal?.throwIfAborted();
   if (!sameCanonicalValue(inventory.scope, binding.scope))
     throw new Error('identity_or_source_changed');
   const matches = inventory.sources.filter((s) => {

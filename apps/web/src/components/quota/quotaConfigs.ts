@@ -59,6 +59,8 @@ import {
 } from '@/utils/usageHeaderSnapshots';
 import {
   buildQuotaCredentialIdentity,
+  getCodexPlanCredentialKey,
+  getScopedCodexPlanObservation,
   getQuotaCredentialStoreKey,
   scopeQuotaStateToCredential,
 } from '@/utils/quota/credentialScope';
@@ -687,6 +689,19 @@ export const ANTIGRAVITY_CONFIG: QuotaConfig<AntigravityQuotaState, AntigravityQ
   scopeState: scopeCredentialQuotaState,
 };
 
+const resolveExplicitCodexPlanObservation = (
+  data: CodexQuotaData,
+  file: AuthFileItem | undefined,
+  currentState: CodexQuotaState | undefined
+): CodexQuotaState['explicitPlanObservation'] => {
+  if (!file) return undefined;
+  const credentialKey = getCodexPlanCredentialKey(file);
+  if (!credentialKey) return undefined;
+  return data.explicitPlanObservation
+    ? { ...data.explicitPlanObservation, credentialKey }
+    : getScopedCodexPlanObservation(file, currentState);
+};
+
 export const CODEX_CONFIG: QuotaConfig<CodexQuotaState, CodexQuotaData> = {
   type: 'codex',
   i18nPrefix: 'codex_quota',
@@ -711,7 +726,7 @@ export const CODEX_CONFIG: QuotaConfig<CodexQuotaState, CodexQuotaData> = {
       windows: data.windows,
       quotaInventoryObserved: data.quotaInventoryObserved,
       planType: data.planType,
-      explicitPlanObservation: data.explicitPlanObservation ?? currentState?.explicitPlanObservation,
+      explicitPlanObservation: resolveExplicitCodexPlanObservation(data, file, currentState),
       subscriptionActiveUntil: data.subscriptionActiveUntil,
       creditsHasCredits: data.creditsHasCredits,
       creditsUnlimited: data.creditsUnlimited,
@@ -761,7 +776,7 @@ export const CODEX_SUMMARY_CONFIG: QuotaConfig<CodexQuotaState, CodexQuotaData> 
       windows: data.windows,
       quotaInventoryObserved: data.quotaInventoryObserved,
       planType: data.planType,
-      explicitPlanObservation: data.explicitPlanObservation ?? currentState?.explicitPlanObservation,
+      explicitPlanObservation: resolveExplicitCodexPlanObservation(data, file, currentState),
       subscriptionActiveUntil: data.subscriptionActiveUntil,
       creditsHasCredits: data.creditsHasCredits,
       creditsUnlimited: data.creditsUnlimited,

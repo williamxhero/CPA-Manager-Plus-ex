@@ -415,6 +415,7 @@ import {
   buildQuotaCredentialIdentity,
   getCredentialScopedQuotaState,
   getQuotaCredentialStoreKey,
+  getScopedCodexPlanObservation,
 } from '@/utils/quota/credentialScope';
 import {
   buildProviderCredentialTaskPlan,
@@ -1389,7 +1390,8 @@ function AccountsPageInner({
     [connectionFingerprint]
   );
   const [credentialListRevision, setCredentialListRevision] = useState(0);
-  const [verifiedHostPlanScope, setVerifiedHostPlanScope] = useState('');
+  const [verifiedHostPlanEpoch, setVerifiedHostPlanEpoch] = useState(-1);
+  const verifiedHostPlanEpochRef = useRef(-1);
   const completedHostPlanReads = useRef(new Map<string, HostCodexPlanRead>());
   const authFilesRequestScope = useMemo(
     () => ({ apiBase, managementKey }),
@@ -1734,7 +1736,16 @@ function AccountsPageInner({
     [connectionFingerprint, featureAvailability.managerServiceBase, managementKey]
   );
   const activeCredentialEvidenceScopeKeyRef = useRef(credentialEvidenceScopeKey);
-  activeCredentialEvidenceScopeKeyRef.current = credentialEvidenceScopeKey;
+  const credentialEvidenceScopeEpochRef = useRef(0);
+  const hostRefreshScopeAbortRef = useRef<AbortController | null>(null);
+  if (activeCredentialEvidenceScopeKeyRef.current !== credentialEvidenceScopeKey) {
+    activeCredentialEvidenceScopeKeyRef.current = credentialEvidenceScopeKey;
+    credentialEvidenceScopeEpochRef.current += 1;
+    completedHostPlanReads.current.clear();
+    hostRefreshScopeAbortRef.current?.abort();
+    hostRefreshScopeAbortRef.current = null;
+  }
+  const credentialEvidenceScopeEpoch = credentialEvidenceScopeEpochRef.current;
   const [credentialEvidenceBoundarySessionState, setCredentialEvidenceBoundarySessionState] =
     useState<AccountCredentialEvidenceBoundarySessionState>(() => ({
       scopeKey: credentialEvidenceScopeKey,
@@ -3620,16 +3631,23 @@ function AccountsPageInner({
       if (!base || !authIndex) throw new Error('current_credential_source_unavailable');
       const isCurrent = () =>
         isMountedRef.current &&
-        activeCredentialEvidenceScopeKeyRef.current === credentialEvidenceScopeKey;
+        credentialEvidenceScopeEpochRef.current === credentialEvidenceScopeEpoch;
+      if (!isCurrent()) return;
 
       const requestedAtMs = Date.now();
+      const controller = (hostRefreshScopeAbortRef.current ??= new AbortController());
       const quota = await credentialQuotaRequest<CredentialQuotaStatus>(
         base,
         managementKey,
         'GET',
-        `?authIndex=${encodeURIComponent(authIndex)}`
-      );
-      if (!isCurrent()) return;
+        `?authIndex=${encodeURIComponent(authIndex)}`,
+        undefined,
+        controller.signal
+      ).catch((error: unknown) => {
+        if (isCurrent()) throw error;
+        return undefined;
+      });
+      if (!isCurrent() || !quota) return;
       if (
         (quota.auth_index !== undefined && quota.auth_index !== authIndex) ||
         !quota.scope ||
@@ -3646,8 +3664,11 @@ function AccountsPageInner({
         subjectId: quota.subjectId,
         queryVersion: quota.queryVersion ?? quota.version,
         sourceVersion: quota.sourceVersion,
+      }, controller.signal).catch((error: unknown) => {
+        if (isCurrent()) throw error;
+        return undefined;
       });
-      if (!isCurrent()) return;
+      if (!isCurrent() || !completed) return;
       const queryId = completed.items.find((item) => item.attempt?.queryStatus === 'success')?.attempt?.queryId;
       const authority = hostCodexPlanAuthority(quota);
       if (queryId && authority) {
@@ -3659,7 +3680,7 @@ function AccountsPageInner({
       }
       setCredentialListRevision((value) => value + 1);
     },
-    [credentialEvidenceScopeKey, featureAvailability.managerServiceBase, managementKey]
+    [credentialEvidenceScopeEpoch, credentialEvidenceScopeKey, featureAvailability.managerServiceBase, managementKey]
   );
 
   // Core-direct (lightweight) connections have no host quota descriptor; the
@@ -4490,13 +4511,13 @@ function AccountsPageInner({
   }, [baseQuotaStores, hostCredentialQuotaExpected]);
 
   const resolveDisplayPlan = useCallback((file: AuthFileItem, authIndex: string, boundaryAtMs: number) => {
-    const host = verifiedHostPlanScope === credentialEvidenceScopeKey ? credentialListRead.codexPlans.get(authIndex) : undefined;
+    const host = verifiedHostPlanEpoch === credentialEvidenceScopeEpoch ? credentialListRead.codexPlans.get(authIndex) : undefined;
     const binding = host ? currentResourceBinding(authIndex).binding : undefined;
     const evidence = hostCredentialQuotaExpected
       ? host && binding && codexPlanBindingKey(binding) === host.binding ? host : undefined
-      : getActiveCodexQuota(file)?.explicitPlanObservation;
+      : getScopedCodexPlanObservation(file, getActiveCodexQuota(file));
     return resolveCodexDisplayPlan(file, evidence, readAuthFileCredentialRefreshAtMs(file, false) ?? 0, boundaryAtMs);
-  }, [currentResourceBinding, credentialEvidenceScopeKey, getActiveCodexQuota, credentialListRead.codexPlans, hostCredentialQuotaExpected, verifiedHostPlanScope]);
+  }, [currentResourceBinding, credentialEvidenceScopeEpoch, getActiveCodexQuota, credentialListRead.codexPlans, hostCredentialQuotaExpected, verifiedHostPlanEpoch]);
 
   const rows = useMemo(
     () =>
@@ -5270,11 +5291,17 @@ function AccountsPageInner({
       abort.signal
     )
       .then(({ statuses }) => {
-        if (abort.signal.aborted || !Array.isArray(statuses)) return;
+        if (
+          abort.signal.aborted ||
+          credentialEvidenceScopeEpochRef.current !== credentialEvidenceScopeEpoch ||
+          !Array.isArray(statuses)
+        ) return;
+        const hadVerifiedPlans = verifiedHostPlanEpochRef.current === credentialEvidenceScopeEpoch;
         const byIndex = new Map(statuses.map((status) => [status.auth_index, status]));
         // All rows and evidence commit together. Persisted plans are not
         // displayed until this authenticated readback confirms their authority.
         commitCredentialListRead((current) => {
+          if (credentialEvidenceScopeEpochRef.current !== credentialEvidenceScopeEpoch) return current;
           const plans = new Map<string, HostCodexPlan>();
           for (const { authIndex, provider } of targets) {
             if (provider !== CODEX_CONFIG.type) continue;
@@ -5282,7 +5309,7 @@ function AccountsPageInner({
             const authority = status && hostCodexPlanAuthority(status);
             if (!status || !authority) continue;
             const plan = mergeHostCodexPlan(
-              current.codexPlans.get(authIndex),
+              hadVerifiedPlans ? current.codexPlans.get(authIndex) : undefined,
               readHostCodexPlan(status, authority),
               completedHostPlanReads.current.get(hostCodexPlanReadKey(credentialEvidenceScopeKey, authIndex)),
               authority
@@ -5329,7 +5356,8 @@ function AccountsPageInner({
           }
           return next;
         });
-        setVerifiedHostPlanScope(credentialEvidenceScopeKey);
+        verifiedHostPlanEpochRef.current = credentialEvidenceScopeEpoch;
+        setVerifiedHostPlanEpoch(credentialEvidenceScopeEpoch);
       })
       .catch(() => {
         // A temporary cache read failure is not evidence that quota vanished.
@@ -5338,6 +5366,7 @@ function AccountsPageInner({
   }, [
     backendCredentialQuota,
     commitCredentialListRead,
+    credentialEvidenceScopeEpoch,
     credentialEvidenceScopeKey,
     credentialListRevision,
     credentialQuotaTargets,

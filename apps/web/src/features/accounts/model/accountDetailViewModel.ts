@@ -1601,7 +1601,9 @@ export const buildAccountDetailViewModel = (
       planType: row.planType,
       planPresentation: getPlanPresentation({
         provider: row.provider,
-        planType: options.codexQuota?.planType ?? row.planType ?? resolveAuthFilePlanType(row.raw),
+        planType: row.codexDisplayPlan !== undefined
+          ? row.codexDisplayPlan
+          : options.codexQuota?.planType ?? row.planType ?? resolveAuthFilePlanType(row.raw),
         t: options.t,
       }),
       authIndex: row.authIndex,

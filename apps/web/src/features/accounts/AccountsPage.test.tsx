@@ -23930,6 +23930,35 @@ describe('AccountsPage replacement flows', () => {
     expect(mocks.showNotification).not.toHaveBeenCalledWith('codex_reauth.success', 'warning');
   });
 
+  it('ignores a completed host quota refresh after an A-B-A connection round trip', async () => {
+    const authIndex = '0123456789abcdef';
+    const file = { ...makeCodexFile('round-trip.json', authIndex, 'round-trip@example.com'), account_id: 'round-trip', plan_type: 'plus' } as AuthFileItem;
+    mocks.files = [file];
+    const pending = createDeferred<number>();
+    const { calls } = installHostQuotaHarness({ authIndex, queryVersion: 7,
+      beforeRefreshResponse: () => pending.promise,
+      planAfterRefresh: () => ({ planType: 'free', observedAtMs: Date.now() }),
+    });
+    const renderer = await renderAccountsPage();
+    const key = getAuthFileSelectionKey(file);
+    await act(async () => { findAccountCardButtonByAriaLabel(renderer, key, 'accounts.refresh_quota').props.onClick(); });
+    await flushPromises();
+    expect(calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+    const originalKey = mocks.managementKey;
+    for (const managementKey of ['other-management-key', originalKey]) {
+      mocks.managementKey = managementKey;
+      await act(async () => { renderer.update(<AccountsPage />); });
+      await flushPromises();
+    }
+    const countStatusReads = () => calls.filter(([url]) => url.includes('/credential-quota?statuses=1')).length;
+    const reads = countStatusReads();
+    expect(getAccountCardText(renderer, key)).toContain('Plus');
+    await act(async () => { pending.resolve(200); });
+    await flushPromises();
+    expect(countStatusReads()).toBe(reads);
+    expect(getAccountCardText(renderer, key)).toContain('Plus');
+  });
+
   it('keeps explicit Core-direct WHAM plan through a later response without a plan', async () => {
     const file = { ...makeCodexFile('direct-plus.json', '0123456789abcdef', 'direct@example.com'), account_id: 'direct-space', plan_type: 'plus' } as AuthFileItem;
     mocks.files = [file];
@@ -23954,6 +23983,41 @@ describe('AccountsPage replacement flows', () => {
     plan = undefined;
     await refresh();
     expect(getAccountCardText(renderer, key)).toContain('Free');
+    await act(async () => { findSettingsButtonByName(renderer, file.name).props.onClick(); });
+    const title = renderer.root.findByType(Drawer).props.title;
+    const badge = title.props.children[1].props.children[1].props.children.find(
+      (child: unknown) => isValidElement(child) && child.type === 'span'
+    );
+    expect(badge?.props.title).toBe('Free');
+  });
+
+  it('discards a direct plan when the OAuth account changes at the same locator', async () => {
+    const file = { ...makeCodexFile('reused.json', '0123456789abcdef', 'reused@example.com'), account_id: 'original-account', plan_type: 'plus' } as AuthFileItem;
+    mocks.files = [file];
+    installCodexQuotaStoreMutationMock();
+    let plan: string | undefined = 'free';
+    mocks.apiRequest.mockImplementation(async () => ({
+      statusCode: 200, hasStatusCode: true, header: { Date: [new Date().toUTCString()] }, bodyText: '',
+      body: { plan_type: plan, rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18000, reset_at: Math.floor(Date.now() / 1000) + 3600 } } },
+    }));
+    const renderer = await renderAccountsPage();
+    const key = getAuthFileSelectionKey(file);
+    const refresh = async () => {
+      await act(async () => { findAccountCardButtonByAriaLabel(renderer, key, 'accounts.refresh_quota').props.onClick(); });
+      await flushPromises();
+    };
+    await refresh();
+    expect(getAccountCardText(renderer, key)).toContain('Free');
+    mocks.files = [{ ...file, account_id: 'replacement-account' }];
+    await act(async () => { renderer.update(<AccountsPage />); });
+    await flushPromises();
+    expect(getAccountCardText(renderer, key)).toContain('Plus');
+    plan = undefined;
+    await refresh();
+    expect(getAccountCardText(renderer, key)).toContain('Plus');
+    plan = 'pro';
+    await refresh();
+    expect(getAccountCardText(renderer, key)).toContain('Pro');
   });
 
   it('uses the scoped Core-direct provider read after adoption when no host quota service exists', async () => {
