@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/collector"
 	cq "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/credentialquota"
@@ -142,6 +143,69 @@ func TestCredentialQuotaRejectsStaleIssuedIdentityBeforeUpstreamQuery(t *testing
 		if path == "/v8/management/credential-quota/query" {
 			t.Fatal("stale host-issued identity reached the upstream query endpoint")
 		}
+	}
+}
+
+func TestCredentialQuotaPlanRefreshReadback(t *testing.T) {
+	for _, tc := range []struct{ name, field, want string }{
+		{"free", `,"planType":"free"`, "free"},
+		{"plus", `,"planType":"plus"`, "plus"},
+		{"old-core", "", ""},
+		{"unknown", `,"planType":"future-tier"`, ""},
+		{"wrong-json-type", `,"planType":{"raw":"free"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			at := time.Now().Add(-30 * time.Second).Truncate(time.Millisecond)
+			server, _ := sourceViewContractServer(t, sourceViewContractCase{query: func(w http.ResponseWriter, r *http.Request) {
+				var q cq.Query
+				if json.NewDecoder(r.Body).Decode(&q) != nil || q.SourceID != "source-view-id" || q.SubjectID != "subject-view-id" {
+					t.Error("refresh did not use the issued source identity")
+				}
+				body := mustJSON(t, map[string]any{
+					"scope": q.Scope, "targets": q.Targets, "sourceVersion": q.SourceVersion,
+					"protocolVersion": 1, "protocol": "codex-oauth-wham", "queryStatus": "success",
+					"timestampProvenance": "upstream_http_date", "accountProvenance": "selected_oauth_account",
+					"observedAtMs": at.UnixMilli(), "receivedAtMs": time.Now().UnixMilli(),
+					"windows": []cq.Window{{Name: "primary", UsedPercent: 25, RemainingFraction: .75, ResetAt: at.Add(time.Hour).Format(time.RFC3339Nano), SourceStatus: "allowed", LimitWindowSeconds: 18000}},
+				})
+				_, _ = w.Write([]byte(strings.TrimSuffix(body, "}") + tc.field + "}"))
+			}})
+			handler := server.Handler()
+			path := "/usage-service/credential-quota"
+			read := func(path string, out any) {
+				rr := testutil.Request(t, handler, "GET", path, "", testutil.AdminKey)
+				testutil.RequireStatus(t, rr, 200)
+				testutil.DecodeJSON(t, rr, out)
+			}
+			var status cq.Status
+			read(path+"?authIndex=0123456789abcdef", &status)
+			q := cq.Query{Binding: status.Binding, AuthIndex: status.AuthIndex, SourceID: status.SourceID, SubjectID: status.SubjectID, SourceVersion: status.SourceVersion, Version: status.Version}
+			rr := testutil.Request(t, handler, "POST", path, mustJSON(t, q), testutil.AdminKey)
+			testutil.RequireStatus(t, rr, http.StatusAccepted)
+			var job cq.Job
+			testutil.DecodeJSON(t, rr, &job)
+			deadline := time.Now().Add(5 * time.Second)
+			for job.State == "running" && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+				read(path+"/jobs/"+job.ID, &job)
+			}
+			if job.State != "complete" {
+				t.Fatalf("job did not complete: %+v", job)
+			}
+			var readback cq.Status
+			read(path+"?authIndex=0123456789abcdef", &readback)
+			if readback.Stale || readback.LastSuccess == nil || readback.LastSuccess.ObservedAtMS != at.UnixMilli() {
+				t.Fatalf("status lost successful current read or observation time: %+v", readback)
+			}
+			var payload struct {
+				PlanType     string
+				ObservedAtMS int64
+				Windows      []cq.Window
+			}
+			if err := json.Unmarshal([]byte(readback.LastSuccess.WindowsJSON), &payload); err != nil || payload.PlanType != tc.want || payload.ObservedAtMS != at.UnixMilli() || len(payload.Windows) != 1 {
+				t.Fatalf("persisted payload = %s, want plan %q and unchanged window/time (decode: %v)", readback.LastSuccess.WindowsJSON, tc.want, err)
+			}
+		})
 	}
 }
 

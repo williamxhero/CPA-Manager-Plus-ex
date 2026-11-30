@@ -402,7 +402,14 @@ export interface CodexQuotaWindow {
   providerWindowAliases?: string[];
 }
 
+export interface CodexPlanObservation {
+  planType: string;
+  observedAtMs?: number;
+  requestedAtMs?: number;
+}
+
 export interface CodexQuotaState extends CredentialScopedQuotaState {
+  explicitPlanObservation?: CodexPlanObservation;
   status: 'idle' | 'loading' | 'success' | 'error';
   windows: CodexQuotaWindow[];
   quotaInventoryObserved?: boolean;

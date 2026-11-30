@@ -1,5 +1,6 @@
 import { refreshCredentialSource } from '@/services/api/fullRefresh';
 import { credentialQuotaRequest, type CredentialQuotaStatus } from '@/services/api/credentialQuota';
+import { codexPlanBindingKey, hostCodexPlanAuthority, readHostCodexPlan, resolveCodexDisplayPlan, type HostCodexPlan } from './model/codexDisplayPlan';
 import { formatCredentialCredits } from '@/features/accounts/model/accountQuotaSummary';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
@@ -1388,6 +1389,8 @@ function AccountsPageInner({
     [connectionFingerprint]
   );
   const [credentialListRevision, setCredentialListRevision] = useState(0);
+  const [verifiedHostPlanScope, setVerifiedHostPlanScope] = useState('');
+  const completedHostPlanReads = useRef(new Map<string, { authority: string; requestedAtMs: number; queryId: string }>());
   const authFilesRequestScope = useMemo(
     () => ({ apiBase, managementKey }),
     [apiBase, managementKey]
@@ -1447,7 +1450,7 @@ function AccountsPageInner({
     requestScope: authFilesRequestScope,
     onCredentialMutation: handleCredentialMutation,
   });
-  const { refresh: refreshResourceProtection } = useResourceProtection(
+  const { refresh: refreshResourceProtection, forCredential: currentResourceBinding } = useResourceProtection(
     { ...featureAvailability, checking: featureAvailability.checking || loading },
     files
   );
@@ -3619,6 +3622,7 @@ function AccountsPageInner({
         isMountedRef.current &&
         activeCredentialEvidenceScopeKeyRef.current === credentialEvidenceScopeKey;
 
+      const requestedAtMs = Date.now();
       const quota = await credentialQuotaRequest<CredentialQuotaStatus>(
         base,
         managementKey,
@@ -3634,7 +3638,7 @@ function AccountsPageInner({
       ) {
         throw new Error('identity_or_source_changed');
       }
-      await refreshCredentialSource(base, managementKey, {
+      const completed = await refreshCredentialSource(base, managementKey, {
         scope: quota.scope,
         targets: quota.targets,
         authIndex: quota.auth_index ?? authIndex,
@@ -3643,7 +3647,17 @@ function AccountsPageInner({
         queryVersion: quota.queryVersion ?? quota.version,
         sourceVersion: quota.sourceVersion,
       });
-      if (isCurrent()) setCredentialListRevision((value) => value + 1);
+      if (!isCurrent()) return;
+      const queryId = completed.items.find((item) => item.attempt?.queryStatus === 'success')?.attempt?.queryId;
+      const authority = hostCodexPlanAuthority(quota);
+      if (queryId && authority) {
+        const key = JSON.stringify([credentialEvidenceScopeKey, authIndex]);
+        const current = completedHostPlanReads.current.get(key);
+        if (!current || current.requestedAtMs <= requestedAtMs) {
+          completedHostPlanReads.current.set(key, { queryId, authority, requestedAtMs });
+        }
+      }
+      setCredentialListRevision((value) => value + 1);
     },
     [credentialEvidenceScopeKey, featureAvailability.managerServiceBase, managementKey]
   );
@@ -4475,6 +4489,15 @@ function AccountsPageInner({
     };
   }, [baseQuotaStores, hostCredentialQuotaExpected]);
 
+  const resolveDisplayPlan = useCallback((file: AuthFileItem, authIndex: string, boundaryAtMs: number) => {
+    const host = verifiedHostPlanScope === credentialEvidenceScopeKey ? credentialListRead.codexPlans.get(authIndex) : undefined;
+    const binding = currentResourceBinding(authIndex).binding;
+    const evidence = hostCredentialQuotaExpected
+      ? host && binding && codexPlanBindingKey(binding) === host.binding ? host : undefined
+      : getActiveCodexQuota(file)?.explicitPlanObservation;
+    return resolveCodexDisplayPlan(file, evidence, readAuthFileCredentialRefreshAtMs(file, false) ?? 0, boundaryAtMs);
+  }, [currentResourceBinding, credentialEvidenceScopeKey, getActiveCodexQuota, credentialListRead.codexPlans, hostCredentialQuotaExpected, verifiedHostPlanScope]);
+
   const rows = useMemo(
     () =>
       buildAccountRows(
@@ -4484,7 +4507,8 @@ function AccountsPageInner({
         accountQuotaOverrides,
         freshAccountInspectionBySelectionKey,
         credentialEvidenceBoundariesBySelectionKey,
-        credentialStatusBoundaries
+        credentialStatusBoundaries,
+        resolveDisplayPlan
       ),
     [
       accountQuotaOverrides,
@@ -4494,6 +4518,7 @@ function AccountsPageInner({
       credentialStatusBoundaries,
       effectiveInspectionResults,
       freshAccountInspectionBySelectionKey,
+      resolveDisplayPlan,
     ]
   );
   const codexStatusBySelectionKey = useMemo(() => {
@@ -5247,6 +5272,31 @@ function AccountsPageInner({
       .then(({ statuses }) => {
         if (abort.signal.aborted || !Array.isArray(statuses)) return;
         const byIndex = new Map(statuses.map((status) => [status.auth_index, status]));
+        // Persistence retains request ordering, but only authenticated status
+        // readback authorizes displaying evidence from a previous mount.
+        commitCredentialListRead((current) => {
+          const plans = new Map<string, HostCodexPlan>();
+          for (const target of targets) {
+            const { authIndex } = target;
+            if (target.provider !== CODEX_CONFIG.type) continue;
+            const status = byIndex.get(authIndex);
+            const authority = status && hostCodexPlanAuthority(status);
+            if (!status || !authority) continue;
+            const previous = current.codexPlans.get(authIndex);
+            const read = completedHostPlanReads.current.get(JSON.stringify([credentialEvidenceScopeKey, authIndex]));
+            const observation = readHostCodexPlan(status, authority);
+            if (observation && read?.queryId === observation.queryId && read.authority === authority) {
+              observation.requestedAtMs = read.requestedAtMs;
+            }
+            if (previous?.authority === authority &&
+              (!observation || (!!observation.requestedAtMs && (previous.requestedAtMs ?? 0) > observation.requestedAtMs) || (previous.observedAtMs ?? 0) > (observation.observedAtMs ?? 0) ||
+              (previous.queryId === observation.queryId && previous.requestedAtMs && !observation.requestedAtMs))) {
+              plans.set(authIndex, previous);
+            } else if (observation) plans.set(authIndex, observation);
+          }
+          return { ...current, codexPlans: plans };
+        });
+        setVerifiedHostPlanScope(credentialEvidenceScopeKey);
         // All rows and all evidence fields commit together; no per-row GET or
         // half-populated rendering while N independent inventories finish.
         commitCredentialListRead((current) => {
@@ -5297,6 +5347,7 @@ function AccountsPageInner({
   }, [
     backendCredentialQuota,
     commitCredentialListRead,
+    credentialEvidenceScopeKey,
     credentialListRevision,
     credentialQuotaTargets,
     featureAvailability.managerServiceBase,

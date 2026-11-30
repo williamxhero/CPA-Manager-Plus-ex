@@ -81,6 +81,22 @@ type ResetCredits struct {
 	AvailableCount           int  `json:"availableCount"`
 	ApplicableAvailableCount *int `json:"applicableAvailableCount,omitempty"`
 }
+
+// A malformed optional plan must not invalidate otherwise usable quota windows.
+type codexPlan string
+
+func (p *codexPlan) UnmarshalJSON(raw []byte) error {
+	*p = ""
+	var plan string
+	if len(raw) <= 64 && json.Unmarshal(raw, &plan) == nil {
+		switch plan {
+		case "free", "plus", "prolite", "pro", "team", "business", "enterprise", "edu":
+			*p = codexPlan(plan)
+		}
+	}
+	return nil
+}
+
 type CoreObservation struct {
 	Binding
 	SourceVersion       string        `json:"sourceVersion"`
@@ -91,6 +107,7 @@ type CoreObservation struct {
 	QueryStatus         string        `json:"queryStatus"`
 	ErrorCode           string        `json:"errorCode,omitempty"`
 	ObservedAtMS        int64         `json:"observedAtMs"`
+	PlanType            codexPlan     `json:"planType,omitempty"`
 	Windows             []Window      `json:"windows,omitempty"`
 	Credits             *Credits      `json:"credits,omitempty"`
 	ResetCredits        *ResetCredits `json:"resetCredits,omitempty"`
@@ -538,6 +555,9 @@ func (s *Service) run(job Job, source Source, id, flight string, started time.Ti
 		obs.QueryStatus = result.QueryStatus
 		obs.ErrorCode = "QUOTA_" + strings.ToUpper(result.QueryStatus)
 		obs.ObservedAtMS = result.ObservedAtMS
+		if result.QueryStatus != "success" || result.Protocol != "codex-oauth-wham" || result.AccountProvenance != "selected_oauth_account" {
+			result.PlanType = ""
+		}
 		windows, _ := json.Marshal(result)
 		obs.WindowsJSON = string(windows)
 		obs.CapabilityStatus = source.State

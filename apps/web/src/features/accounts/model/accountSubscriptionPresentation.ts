@@ -109,7 +109,7 @@ const qwenPlanTierLabel = (plan: string | null | undefined): string | null => {
 };
 
 export const buildAccountSubscriptionPresentation = (input: {
-  row: Pick<AccountRow, 'provider' | 'planType' | 'raw'>;
+  row: Pick<AccountRow, 'provider' | 'planType' | 'raw' | 'codexDisplayPlan'>;
   codexQuota?: CodexQuotaState | null;
   opencodeGoQuota?: ClaudeQuotaState | null;
   qwenQuota?: QwenQuotaState | null;
@@ -119,6 +119,7 @@ export const buildAccountSubscriptionPresentation = (input: {
   const { row, codexQuota, opencodeGoQuota, t, nowMs = Date.now() } = input;
   const qwenQuota = input.qwenQuota?.status === 'success' ? input.qwenQuota : null;
   const effectivePlanType =
+    row.codexDisplayPlan !== undefined ? row.codexDisplayPlan :
     row.provider === 'qwen' && input.qwenQuota?.status === 'error'
       ? null
       : normalizeStringValue(

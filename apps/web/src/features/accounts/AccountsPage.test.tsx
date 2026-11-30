@@ -23660,10 +23660,14 @@ describe('AccountsPage replacement flows', () => {
     authIndex,
     queryVersion,
     postStatus = 200,
+    planAfterRefresh,
+    beforeRefreshResponse,
   }: {
     authIndex: string;
     queryVersion: number;
     postStatus?: number;
+    planAfterRefresh?: () => { planType?: string; observedAtMs: number };
+    beforeRefreshResponse?: (call: number) => Promise<number>;
   }) => {
     const scope = {
       instance_id: '11111111-1111-4111-8111-111111111111',
@@ -23721,18 +23725,38 @@ describe('AccountsPage replacement flows', () => {
       },
     }));
     const calls: Array<[string, RequestInit | undefined]> = [];
+    let lastSuccess: { queryId: string; queryStatus: string; observedAtMs: number; windowsJson: string } | undefined;
+    let refreshes = 0;
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         calls.push([url, init]);
         if (url.includes('/credential-policy?'))
           return Response.json({ ...quota, subjectId: 'local-policy-hash' });
-        if (url.includes('/credential-quota?')) return Response.json(quota);
+        const status = { ...quota, protocol: 'codex-oauth-wham', accountProvenance: 'selected_oauth_account', stale: false, lastSuccess };
+        if (url.includes('/credential-quota?statuses=1')) return Response.json({ statuses: [status] });
+        if (url.includes('/credential-quota?')) return Response.json(status);
         if (init?.method === 'POST') {
-          if (postStatus !== 200) {
-            return Response.json({ error: 'common_refresh_unavailable' }, { status: postStatus });
+          const status = beforeRefreshResponse ? await beforeRefreshResponse(++refreshes) : postStatus;
+          if (status !== 200) {
+            return Response.json({ error: 'common_refresh_unavailable' }, { status });
           }
-          return Response.json({ id: 'job', state: 'complete', pending: 0, failed: 0, items: [] });
+          const plan = planAfterRefresh?.();
+          if (plan) {
+            lastSuccess = {
+              queryId: 'quota-job-' + calls.length,
+              queryStatus: 'success',
+              observedAtMs: plan.observedAtMs,
+              windowsJson: JSON.stringify({
+                scope, targets: [target], sourceVersion: quota.sourceVersion,
+                queryStatus: 'success', protocol: 'codex-oauth-wham',
+                accountProvenance: 'selected_oauth_account', timestampProvenance: 'upstream_http_date',
+                ...plan,
+                windows: [{ name: 'primary', usedPercent: 25, remainingFraction: 0.75, limitWindowSeconds: 18000 }],
+              }),
+            };
+          }
+          return Response.json({ id: 'job', state: 'complete', pending: 0, failed: 0, items: plan ? [{ request: source, sourceId: quota.sourceId, subjectId: quota.subjectId, authIndex, targets: [target], stale: false, attempt: lastSuccess, lastSuccess }] : [] });
         }
         return Response.json({
           scope,
@@ -23752,6 +23776,90 @@ describe('AccountsPage replacement flows', () => {
     );
     return { calls, source, quota };
   };
+
+  it('resolves the selected Codex refresh plan consistently in list, detail and filter', async () => {
+    const authIndex = '0123456789abcdef';
+    const at = Date.now();
+    const file = {
+      ...makeCodexFile('bound-plus.json', authIndex, 'bound@example.com'),
+      account_id: 'bound-space',
+      id_token: { plan_type: 'plus', chatgpt_subscription_active_until: at + 86_400_000 },
+    } as AuthFileItem;
+    const other = { ...makeCodexFile(file.name, 'fedcba9876543210', 'other@example.com'), planType: 'plus' };
+    mocks.files = [file, other];
+    let plan: string | undefined = 'free';
+    let observedAtMs = at;
+    installHostQuotaHarness({ authIndex, queryVersion: 7, planAfterRefresh: () => ({ planType: plan, observedAtMs }) });
+    const renderer = await renderAccountsPage();
+    const key = getAuthFileSelectionKey(file);
+    const refresh = async () => {
+      await act(async () => {
+        findAccountCardButtonByAriaLabel(renderer, key, 'accounts.refresh_quota').props.onClick();
+      });
+      await flushPromises();
+    };
+    expect(getAccountCardText(renderer, key)).toContain('Plus');
+    await refresh();
+    expect(getAccountCardText(renderer, key)).toContain('Free');
+    expect(getAccountCardText(renderer, getAuthFileSelectionKey(other))).toContain('Plus');
+    const filter = renderer.root.findAllByType(Select).find((node) => node.props.ariaLabel === 'accounts.plan_filter');
+    expect(filter?.props.options).toEqual(expect.arrayContaining([expect.objectContaining({ value: 'free' })]));
+    await act(async () => { filter?.props.onChange('free'); });
+    expect(getAccountListItemTexts(renderer)).toHaveLength(1);
+    await act(async () => { filter?.props.onChange('all'); });
+    await act(async () => { findSettingsButtonByName(renderer, file.name).props.onClick(); });
+    await act(async () => { findHostButtonByText(renderer, 'accounts.detail_tab_overview').props.onClick(); });
+    const credential = renderer.root.findByType(AccountOverviewTab).props.detailView.overview.credential;
+    expect(credential.fields).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'planType', value: 'Free' })]));
+    expect(credential.fields).not.toEqual(expect.arrayContaining([expect.objectContaining({ key: 'subscriptionUntilMs' })]));
+    plan = undefined;
+    observedAtMs += 100;
+    await refresh();
+    expect(getAccountCardText(renderer, key)).toContain('Free');
+    plan = 'pro';
+    observedAtMs += 100;
+    await refresh();
+    expect(getAccountCardText(renderer, key)).toContain('Pro');
+  });
+
+  it('keeps adopted Free with no last_refresh after a late old host query and remount', async () => {
+    const authIndex = '0123456789abcdef';
+    const file = {
+      ...makeCodexFile('adopt-plus.json', authIndex, 'bound@example.com'),
+      account_id: 'bound-space',
+      plan_type: 'free',
+      modified: 1_100,
+    } as AuthFileItem;
+    mocks.files = [file];
+    const late = createDeferred<number>();
+    installHostQuotaHarness({ authIndex, queryVersion: 7,
+      planAfterRefresh: () => ({ planType: 'plus', observedAtMs: Date.now() }),
+      beforeRefreshResponse: async (n) => n === 1 ? 200 : n === 2 ? late.promise : 409,
+    });
+    const renderer = await renderAccountsPage();
+    const key = getAuthFileSelectionKey(file);
+    const click = async (action: string) => {
+      await act(async () => { findAccountCardButtonByAriaLabel(renderer, key, action).props.onClick(); });
+      await flushPromises();
+    };
+    await click('accounts.refresh_quota');
+    expect(getAccountCardText(renderer, key)).toContain('Plus');
+    await click('accounts.refresh_quota');
+    await click('auth_files.credential_refresh_button');
+    mocks.loadFiles.mockImplementationOnce(async () => {
+      mocks.files = [{ ...file, plan_type: 'free', modified: 3_100 }];
+      return mocks.files;
+    });
+    expect(await runCodexReauthSuccessAndCaptureError()).toBeUndefined();
+    await flushPromises();
+    expect(getAccountCardText(renderer, key)).toContain('Free');
+    await act(async () => { late.resolve(200); });
+    await flushPromises();
+    expect(getAccountCardText(renderer, key)).toContain('Free');
+    await act(async () => { renderer.unmount(); });
+    const reopened = await renderAccountsPage();
+    expect(getAccountCardText(reopened, key)).toContain('Free');
+  });
 
   it('refreshes the adopted credential quota on the host subject after a confirmed reauthentication', async () => {
     const authIndex = '0123456789abcdef';
@@ -23820,6 +23928,32 @@ describe('AccountsPage replacement flows', () => {
       'warning'
     );
     expect(mocks.showNotification).not.toHaveBeenCalledWith('codex_reauth.success', 'warning');
+  });
+
+  it('keeps explicit Core-direct WHAM plan through a later response without a plan', async () => {
+    const file = { ...makeCodexFile('direct-plus.json', '0123456789abcdef', 'direct@example.com'), account_id: 'direct-space', plan_type: 'plus' } as AuthFileItem;
+    mocks.files = [file];
+    installCodexQuotaStoreMutationMock();
+    let plan: string | undefined = 'free';
+    mocks.apiRequest.mockImplementation(async () => ({
+      statusCode: 200,
+      hasStatusCode: true,
+      header: { Date: [new Date().toUTCString()] },
+      bodyText: '',
+      body: { plan_type: plan, rate_limit: { primary_window: { used_percent: 25, limit_window_seconds: 18000, reset_at: Math.floor(Date.now() / 1000) + 3600 } } },
+    }));
+    const renderer = await renderAccountsPage();
+    const key = getAuthFileSelectionKey(file);
+    const refresh = async () => {
+      await act(async () => { findAccountCardButtonByAriaLabel(renderer, key, 'accounts.refresh_quota').props.onClick(); });
+      await flushPromises();
+    };
+    await refresh();
+    expect(mocks.apiRequest.mock.calls.find(([call]) => call?.url?.endsWith('/backend-api/wham/usage'))).toBeDefined();
+    expect(getAccountCardText(renderer, key)).toContain('Free');
+    plan = undefined;
+    await refresh();
+    expect(getAccountCardText(renderer, key)).toContain('Free');
   });
 
   it('uses the scoped Core-direct provider read after adoption when no host quota service exists', async () => {

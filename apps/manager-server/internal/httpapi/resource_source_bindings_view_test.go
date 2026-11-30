@@ -232,6 +232,7 @@ type sourceViewContractCase struct {
 	view     func(int) string
 	snapshot string
 	onView   func(*store.Store)
+	query    http.HandlerFunc
 }
 
 func sourceViewContractServer(t *testing.T, options sourceViewContractCase) (*Server, func() []string) {
@@ -241,7 +242,8 @@ func sourceViewContractServer(t *testing.T, options sourceViewContractCase) (*Se
 	capCalls, viewCalls := 0, 0
 	var db *store.Store
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer sourceview-contract-key" {
+		if r.Header.Get("Authorization") != "Bearer sourceview-contract-key" ||
+			r.Method != "GET" && !(r.Method == "POST" && r.URL.Path == "/v8/management/credential-quota/query" && options.query != nil) {
 			t.Error("not authenticated read")
 		}
 		mu.Lock()
@@ -278,6 +280,12 @@ func sourceViewContractServer(t *testing.T, options sourceViewContractCase) (*Se
 			w.Write([]byte(body))
 		case "/v8/management/resource-bindings":
 			w.Write([]byte(`{"bindings":[` + sourceViewBinding + `]}`))
+		case "/v8/management/credential-quota/query":
+			if options.query != nil && r.Method == "POST" {
+				options.query(w, r)
+				return
+			}
+			fallthrough
 		default:
 			t.Error("unsafe management operation")
 			w.WriteHeader(404)

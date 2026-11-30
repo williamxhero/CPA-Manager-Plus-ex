@@ -111,6 +111,22 @@ export function isCodexChatgptAccountIdInvalid(file: AuthFileItem): boolean {
   return resolveCodexChatgptAccountIdEvidenceFromValue(file).invalid;
 }
 
+export const explicitCodexPlan = (value: unknown): string | null => {
+  switch (value) {
+    case 'free':
+    case 'plus':
+    case 'prolite':
+    case 'pro':
+    case 'team':
+    case 'business':
+    case 'enterprise':
+    case 'edu':
+      return value;
+    default:
+      return null;
+  }
+};
+
 export function resolveCodexPlanType(file: AuthFileItem): string | null {
   const metadata =
     file && typeof file.metadata === 'object' && file.metadata !== null

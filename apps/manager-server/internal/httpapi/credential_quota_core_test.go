@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/collector"
+	cq "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/credentialquota"
+	fr "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/fullrefresh"
 	rc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/resourcecapability"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/testutil"
@@ -53,7 +55,11 @@ func TestCredentialQuotaActualCoreMismatchedProjectionRefused(t *testing.T) {
 	credentialQuotaActualCoreChain(t, true)
 }
 func TestCredentialQuotaActualCoreNative(t *testing.T) { credentialQuotaActualCoreChain(t, false) }
-func credentialQuotaActualCoreChain(t *testing.T, requirePlugin bool) {
+func TestCredentialQuotaActualCoreCodexPlan(t *testing.T) {
+	credentialQuotaActualCoreChain(t, false, true)
+}
+func credentialQuotaActualCoreChain(t *testing.T, requirePlugin bool, codexPlanOnly ...bool) {
+	planOnly := len(codexPlanOnly) != 0 && codexPlanOnly[0]
 	binary := os.Getenv("CORE_QUOTA_TEST_BINARY")
 	if binary == "" {
 		t.Skip("explicit immutable current Core compiled route host required")
@@ -96,33 +102,36 @@ func credentialQuotaActualCoreChain(t *testing.T, requirePlugin bool) {
 		pluginSHA = os.Getenv("CORE_QUOTA_OLD_PLUGIN_EXPECTED_SHA256")
 		pluginRevision = os.Getenv("CORE_QUOTA_OLD_PLUGIN_EXPECTED_REVISION")
 	}
-	pluginFile := filepath.Join(pluginDir, "cpa-credential-opencode.dll")
-	pluginBytes, err := os.ReadFile(pluginFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pluginSum := sha256.Sum256(pluginBytes)
-	if len(pluginSHA) != 64 || hex.EncodeToString(pluginSum[:]) != pluginSHA || len(pluginRevision) != 40 {
-		t.Fatal("independent plugin provenance missing/mismatch")
-	}
-	pluginInfo, err := buildinfo.ReadFile(pluginFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pr, pm := "", ""
-	for _, s := range pluginInfo.Settings {
-		if s.Key == "vcs.revision" {
-			pr = s.Value
+	if !planOnly {
+		pluginFile := filepath.Join(pluginDir, "cpa-credential-opencode.dll")
+		pluginBytes, err := os.ReadFile(pluginFile)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if s.Key == "vcs.modified" {
-			pm = s.Value
+		pluginSum := sha256.Sum256(pluginBytes)
+		if len(pluginSHA) != 64 || hex.EncodeToString(pluginSum[:]) != pluginSHA || len(pluginRevision) != 40 {
+			t.Fatal("independent plugin provenance missing/mismatch")
 		}
+		pluginInfo, err := buildinfo.ReadFile(pluginFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pr, pm := "", ""
+		for _, s := range pluginInfo.Settings {
+			if s.Key == "vcs.revision" {
+				pr = s.Value
+			}
+			if s.Key == "vcs.modified" {
+				pm = s.Value
+			}
+		}
+		if pr != pluginRevision || pm != "false" || os.Getenv("CORE_QUOTA_PLUGIN_SDK_REVISION") != revision {
+			t.Fatal("unverified plugin source/SDK provenance")
+		}
+		t.Logf("actual %s plugin source=%s sha256=%s modified=%s CoreSDK=%s", map[bool]string{true: "OLD", false: "NEW"}[legacy], pr, pluginSHA, pm, revision)
 	}
-	if pr != pluginRevision || pm != "false" || os.Getenv("CORE_QUOTA_PLUGIN_SDK_REVISION") != revision {
-		t.Fatal("unverified plugin source/SDK provenance")
-	}
-	t.Logf("actual %s plugin source=%s sha256=%s modified=%s CoreSDK=%s", map[bool]string{true: "OLD", false: "NEW"}[legacy], pr, pluginSHA, pm, revision)
 	dir := t.TempDir()
+	planObservedAt := time.Now().Add(-30 * time.Second).UTC().Truncate(time.Second)
 	var calls, mode atomic.Int64
 	entered, release := make(chan struct{}, 1), make(chan struct{})
 	defer func() {
@@ -160,6 +169,15 @@ func credentialQuotaActualCoreChain(t *testing.T, requirePlugin bool) {
 				t.Error("wrong OAuth credential")
 			}
 			reset := time.Now().Add(time.Hour).Unix()
+			if planOnly {
+				w.Header().Set("Date", planObservedAt.Format(http.TimeFormat))
+				plan := "free"
+				if mode.Load() == 9 {
+					plan = "plus"
+				}
+				fmt.Fprintf(w, `{"plan_type":%q,"rate_limit":{"allowed":true,"limit_reached":false,"primary_window":{"used_percent":25,"reset_at":%d,"limit_window_seconds":18000}}}`, plan, reset)
+				return
+			}
 			fmt.Fprintf(w, `{"rate_limit":{"allowed":true,"limit_reached":false,"primary_window":{"used_percent":25,"reset_at":%d,"limit_window_seconds":18000},"secondary_window":{"used_percent":50,"reset_at":%d,"limit_window_seconds":604800}}}`, reset, reset)
 			return
 		}
@@ -220,6 +238,7 @@ func credentialQuotaActualCoreChain(t *testing.T, requirePlugin bool) {
 	listener.Close()
 	base := "http://" + address
 	cmd := exec.Command(binary, "-test.run=^TestCredentialQuotaProcessFixture$", "-test.timeout=120s")
+	hideQuotaCoreFixture(cmd)
 	cmd.Dir = dir
 	for _, k := range []string{"PATH", "SystemRoot", "WINDIR", "TEMP", "TMP"} {
 		if v := os.Getenv(k); v != "" {
@@ -232,6 +251,9 @@ func credentialQuotaActualCoreChain(t *testing.T, requirePlugin bool) {
 		t.Fatal(err)
 	}
 	cmd.Env = append(cmd.Env, "QUOTA_FIXTURE_STATE_DIR="+stateDir)
+	if planOnly {
+		cmd.Env = append(cmd.Env, "QUOTA_FIXTURE_CODEX_ONLY=1")
+	}
 	log, err := os.Create(filepath.Join(dir, "core.log"))
 	if err != nil {
 		t.Fatal(err)
@@ -295,6 +317,10 @@ func credentialQuotaActualCoreChain(t *testing.T, requirePlugin bool) {
 			t.Fatal("secret leaked")
 		}
 		return r.StatusCode, out
+	}
+	if planOnly {
+		assertActualCoreCodexPlan(t, api, planObservedAt, &mode, &calls)
+		return
 	}
 	code, data := api("GET", "/usage-service/credential-quota", nil)
 	if code != 200 {
@@ -756,6 +782,7 @@ func credentialQuotaActualCoreChain(t *testing.T, requirePlugin bool) {
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	cmd = exec.Command(binary, "-test.run=^TestCredentialQuotaProcessFixture$", "-test.timeout=120s")
+	hideQuotaCoreFixture(cmd)
 	cmd.Dir = dir
 	cmd.Env = oldEnv
 	cmd.Stdout = log
@@ -837,6 +864,61 @@ func credentialQuotaActualCoreChain(t *testing.T, requirePlugin bool) {
 	_, data = api("GET", path, nil)
 	if !strings.Contains(string(data), `"stale":false`) || !strings.Contains(string(data), `"queryStatus":"success"`) {
 		t.Fatalf("new boot did not obtain fresh selected quota: %s", data)
+	}
+}
+
+func assertActualCoreCodexPlan(t *testing.T, api func(string, string, any) (int, []byte), at time.Time, mode, calls *atomic.Int64) {
+	t.Helper()
+	decode := func(method, path string, in, out any, want int) {
+		code, data := api(method, path, in)
+		if code != want || json.Unmarshal(data, out) != nil {
+			t.Fatalf("%s %s HTTP %d: %s", method, path, code, data)
+		}
+	}
+	path := "/usage-service/full-refresh"
+	for i, want := range []string{"free", "plus"} {
+		if i == 1 {
+			mode.Store(9)
+		}
+		var inv fr.Inventory
+		decode("GET", path, nil, &inv, 200)
+		var picked *fr.SourceStatus
+		for _, src := range inv.Sources {
+			if src.Request.Credential != nil && src.QueryCapable {
+				if picked != nil {
+					t.Fatal("fixture has more than one ready credential")
+				}
+				picked = &src
+			}
+		}
+		if picked == nil {
+			t.Fatal("fixture has no ready credential")
+		}
+		var job fr.Progress
+		decode("POST", path, map[string]any{"purpose": "manual", "source": picked.Request}, &job, 202)
+		deadline := time.Now().Add(10 * time.Second)
+		for job.State == "running" && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+			decode("GET", path+"?id="+job.ID, nil, &job, 200)
+		}
+		if job.Succeeded != 1 || len(job.Items) != 1 || job.Items[0].Attempt == nil {
+			t.Fatalf("common job did not preserve observation: %+v", job)
+		}
+		var status cq.Status
+		decode("GET", "/usage-service/credential-quota?authIndex="+picked.AuthIndex, nil, &status, 200)
+		if status.Stale || status.LastSuccess == nil || status.LastSuccess.QueryID != job.Items[0].Attempt.QueryID {
+			t.Fatalf("wrong bound observation on status readback: %+v", status)
+		}
+		for _, payload := range []string{job.Items[0].Attempt.WindowsJSON, status.LastSuccess.WindowsJSON} {
+			var obs cq.CoreObservation
+			if err := json.Unmarshal([]byte(payload), &obs); err != nil || string(obs.PlanType) != want || obs.ObservedAtMS != at.UnixMilli() || len(obs.Windows) != 1 || obs.Complete || obs.RecoveryEligible {
+				t.Fatalf("candidate plan/window/date mismatch: %s", payload)
+			}
+		}
+		t.Logf("actual Core -> Manager common job and status: plan=%s upstream_observed_at_ms=%d primary_only=true", want, at.UnixMilli())
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("unexpected upstream requests: %d", calls.Load())
 	}
 }
 

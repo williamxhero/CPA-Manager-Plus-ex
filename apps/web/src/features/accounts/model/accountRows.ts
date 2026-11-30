@@ -183,6 +183,8 @@ export interface AccountRow {
   accountLabel: string;
   provider: string;
   planType: string | null;
+  /** When present, the shared Codex display decision (including unknown). */
+  codexDisplayPlan?: string | null;
   /** Canonical plan identity used by filtering/grouping; planType remains raw data. */
   canonicalPlanType?: string | null;
   disabled: boolean;
@@ -441,7 +443,8 @@ export const buildAccountRows = (
   overrides?: AccountQuotaOverrides,
   inspectionBySelectionKey?: ReadonlyMap<string, AccountInspectionSummary>,
   evidenceBoundaryBySelectionKey?: ReadonlyMap<string, AccountCredentialEvidenceBoundary>,
-  statusBoundaryBySelectionKey?: ReadonlyMap<string, AccountCredentialEvidenceBoundary>
+  statusBoundaryBySelectionKey?: ReadonlyMap<string, AccountCredentialEvidenceBoundary>,
+  resolveDisplayPlan?: (file: AuthFileItem, authIndex: string, authenticationBoundaryAtMs: number) => string | null
 ): AccountRow[] => {
   const resolvedInspectionBySelectionKey =
     inspectionBySelectionKey ?? buildAccountInspectionBySelectionKey(files, inspectionResults);
@@ -532,11 +535,16 @@ export const buildAccountRows = (
         updatedAtMs !== null &&
         authenticationAtMs >= updatedAtMs);
     const quota = resolveAccountQuota(effectiveFile, stores, overrides);
-    const planType = provider === 'xai' ? quota.planType : (quota.planType ?? readPlanType(file));
+    const codexDisplayPlan = provider === 'codex' && resolveDisplayPlan
+      ? resolveDisplayPlan(file, authIndex, credentialAuthenticationBoundaryAtMs)
+      : undefined;
+    const planType = codexDisplayPlan !== undefined ? codexDisplayPlan
+      : provider === 'xai' ? quota.planType : (quota.planType ?? readPlanType(file));
     const subscriptionUntilMs = buildAccountSubscriptionPresentation({
       row: {
         provider,
         planType,
+        codexDisplayPlan,
         raw: file,
       },
       codexQuota: subscriptionCodexQuota,
@@ -548,6 +556,7 @@ export const buildAccountRows = (
       accountLabel: resolveAccountLabel(file),
       provider,
       planType,
+      codexDisplayPlan,
       canonicalPlanType: getCanonicalPlanType(provider, planType),
       disabled: effectiveFile.disabled === true,
       runtimeOnly:

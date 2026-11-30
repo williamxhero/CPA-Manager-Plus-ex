@@ -1,4 +1,6 @@
 import type { AccountQuotaDisplayWindow } from './accountQuotaDisplayWindows';
+import type { HostCodexPlan } from './codexDisplayPlan';
+import { explicitCodexPlan } from '@/utils/quota/resolvers';
 import type { CredentialQuotaResetCreditsEvidence } from './credentialQuotaListWindows';
 import type {
   MonitoringAccountHistoryItem,
@@ -18,6 +20,7 @@ export interface CredentialQuotaReadCache {
   windows: Map<string, AccountQuotaDisplayWindow[]>;
   resetCredits: Map<string, CredentialQuotaResetCreditsEvidence>;
   resetCreditInvalidations: Map<string, number>;
+  codexPlans: Map<string, HostCodexPlan>;
   history: Map<string, ScopedAccountHistory>;
   listWindowUsage: ListWindowUsageRead | null;
 }
@@ -32,6 +35,7 @@ interface StoredScope {
   entries: Array<[string, AccountQuotaDisplayWindow[]]>;
   resetCredits?: Array<[string, CredentialQuotaResetCreditsEvidence]>;
   resetCreditInvalidations?: Array<[string, number]>;
+  codexPlans?: Array<[string, HostCodexPlan]>;
   history?: Array<[string, ScopedAccountHistory]>;
   listWindowUsage?: {
     items: Array<[string, MonitoringAccountWindowUsageItem]>;
@@ -170,11 +174,22 @@ export const loadCredentialQuotaReadCache = (scopeKey: string): CredentialQuotaR
     windows: loadCredentialQuotaWindowCache(scopeKey),
     resetCredits: new Map(),
     resetCreditInvalidations: new Map(),
+    codexPlans: new Map(),
     history: new Map(),
     listWindowUsage: null,
   };
   const scope = readStoredState().scopes[scopeKey.trim()];
   if (!scope) return result;
+  if (Array.isArray(scope.codexPlans)) {
+    for (const entry of scope.codexPlans.slice(0, MAX_ENTRIES_PER_SCOPE)) {
+      if (!Array.isArray(entry) || entry.length !== 2) continue;
+      const [index, plan] = entry;
+      if (!readString(index) || !plan || !explicitCodexPlan(plan.planType) ||
+        !readString(plan.authority) || !readString(plan.binding) || !readString(plan.queryId) ||
+        !Number.isSafeInteger(plan.observedAtMs) || (plan.observedAtMs ?? 0) <= 0) continue;
+      result.codexPlans.set(index, { ...plan, requestedAtMs: Number.isSafeInteger(plan.requestedAtMs) ? plan.requestedAtMs : undefined });
+    }
+  }
   if (Array.isArray(scope.history)) {
     for (const entry of scope.history.slice(0, MAX_ENTRIES_PER_SCOPE)) {
       if (!Array.isArray(entry) || entry.length !== 2) continue;
@@ -276,6 +291,7 @@ export const saveCredentialQuotaReadCache = (
     cache.windows.size === 0 &&
     cache.resetCredits.size === 0 &&
     cache.resetCreditInvalidations.size === 0 &&
+    cache.codexPlans.size === 0 &&
     cache.history.size === 0 &&
     !cache.listWindowUsage
   ) {
@@ -295,6 +311,7 @@ export const saveCredentialQuotaReadCache = (
         0,
         MAX_ENTRIES_PER_SCOPE
       ),
+      codexPlans: Array.from(cache.codexPlans.entries()).slice(0, MAX_ENTRIES_PER_SCOPE),
       history: Array.from(cache.history.entries()).slice(0, MAX_ENTRIES_PER_SCOPE),
       listWindowUsage: cache.listWindowUsage
         ? {

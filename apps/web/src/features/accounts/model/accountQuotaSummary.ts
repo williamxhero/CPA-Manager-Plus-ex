@@ -312,7 +312,10 @@ export const readAuthFileUpdatedAtMs = (file: AuthFileItem): number | null => {
   return timestamps.length > 0 ? Math.max(...timestamps) : null;
 };
 
-export const readAuthFileCredentialRefreshAtMs = (file: AuthFileItem): number | null => {
+export const readAuthFileCredentialRefreshAtMs = (
+  file: AuthFileItem,
+  includeNearbyFileWrite = true
+): number | null => {
   const refreshTimestamps = [
     file.lastRefresh,
     file['last_refresh'],
@@ -324,6 +327,7 @@ export const readAuthFileCredentialRefreshAtMs = (file: AuthFileItem): number | 
   if (refreshTimestamps.length === 0) return null;
 
   const refreshAtMs = Math.max(...refreshTimestamps);
+  if (!includeNearbyFileWrite) return refreshAtMs;
   const nearbyFileWriteTimestamps = [
     file['updatedAtMs'],
     file['updated_at_ms'],

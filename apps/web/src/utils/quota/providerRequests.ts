@@ -11,6 +11,7 @@ import type {
   ClaudeUsagePayload,
   CodexRateLimitResetCredit,
   CodexQuotaWindow,
+  CodexPlanObservation,
   CodexSpendControlLimit,
   CodexUsagePayload,
   DevinQuotaData,
@@ -79,7 +80,7 @@ import {
   parseKimiUsagePayload,
   parseXaiBillingPayload,
 } from './parsers';
-import { resolveCodexChatgptAccountId, resolveCodexPlanType } from './resolvers';
+import { explicitCodexPlan, resolveCodexChatgptAccountId, resolveCodexPlanType } from './resolvers';
 import { buildCodexQuotaWindowInfos, type CodexQuotaScopeResolution } from './codexQuota';
 import {
   buildCodexResetCreditsRequestHeaders,
@@ -96,6 +97,7 @@ const CODEX_RESET_CREDITS_REQUEST_TIMEOUT_MS = 8000;
 const XAI_LEGACY_BILLING_REQUEST_TIMEOUT_MS = 3000;
 
 export type CodexQuotaData = {
+  explicitPlanObservation?: CodexPlanObservation;
   planType: string | null;
   windows: CodexQuotaWindow[];
   observedAtMs?: number;
@@ -601,6 +603,7 @@ export const fetchCodexQuotaSummary = async (
   const planTypeFromFile = resolveCodexPlanType(file);
   const accountId = resolveCodexChatgptAccountId(file);
   const requestConfig = requestScope ? createScopedApiRequestConfig(requestScope) : undefined;
+  const requestedAtMs = Date.now();
   const result = await apiCallApi.request(
     {
       authIndex,
@@ -625,8 +628,15 @@ export const fetchCodexQuotaSummary = async (
   const observedAtMs = Date.now();
   const windows = buildCodexQuotaWindows(payload, t, planType, observedAtMs);
   const usageResetCreditsAvailableCount = resolveCodexRateLimitResetCreditsAvailableCount(payload);
+  const explicitPlan = explicitCodexPlan(payload.plan_type ?? payload.planType);
+  const dateHeader = Object.entries(result.header ?? {}).find(([name]) => name.toLowerCase() === 'date')?.[1];
+  const upstreamAtMs = dateHeader?.length === 1 ? Date.parse(dateHeader[0]) : NaN;
+  const validDate = upstreamAtMs >= requestedAtMs - 300_000 && upstreamAtMs <= observedAtMs + 60_000;
 
   return {
+    explicitPlanObservation: explicitPlan && accountId
+      ? { planType: explicitPlan, requestedAtMs, observedAtMs: validDate ? upstreamAtMs : undefined }
+      : undefined,
     planType,
     windows,
     observedAtMs,
