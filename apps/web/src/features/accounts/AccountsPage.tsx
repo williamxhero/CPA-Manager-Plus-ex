@@ -1937,6 +1937,8 @@ function AccountsPageInner({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      hostRefreshScopeAbortRef.current?.abort();
+      hostRefreshScopeAbortRef.current = null;
     };
   }, []);
 
@@ -3626,16 +3628,16 @@ function AccountsPageInner({
   // adopted credential authorizes the host query. The pre-login generation, a
   // cached policy subject or a stale inventory revision never does.
   const refreshHostCredentialQuota = useCallback(
-    async (authIndex: string): Promise<void> => {
-      const base = featureAvailability.managerServiceBase;
-      if (!base || !authIndex) throw new Error('current_credential_source_unavailable');
-      const isCurrent = () =>
+    async (authIndex: string): Promise<boolean> => {
+      const isCurrentScope = () =>
         isMountedRef.current &&
         credentialEvidenceScopeEpochRef.current === credentialEvidenceScopeEpoch;
-      if (!isCurrent()) return;
-
+      if (!isCurrentScope()) return false;
+      const base = featureAvailability.managerServiceBase;
+      if (!base || !authIndex) throw new Error('current_credential_source_unavailable');
       const requestedAtMs = Date.now();
       const controller = (hostRefreshScopeAbortRef.current ??= new AbortController());
+      const isCurrent = () => !controller.signal.aborted && isCurrentScope();
       const quota = await credentialQuotaRequest<CredentialQuotaStatus>(
         base,
         managementKey,
@@ -3647,7 +3649,7 @@ function AccountsPageInner({
         if (isCurrent()) throw error;
         return undefined;
       });
-      if (!isCurrent() || !quota) return;
+      if (!isCurrent() || !quota) return false;
       if (
         (quota.auth_index !== undefined && quota.auth_index !== authIndex) ||
         !quota.scope ||
@@ -3668,7 +3670,7 @@ function AccountsPageInner({
         if (isCurrent()) throw error;
         return undefined;
       });
-      if (!isCurrent() || !completed) return;
+      if (!isCurrent() || !completed) return false;
       const queryId = completed.items.find((item) => item.attempt?.queryStatus === 'success')?.attempt?.queryId;
       const authority = hostCodexPlanAuthority(quota);
       if (queryId && authority) {
@@ -3679,6 +3681,7 @@ function AccountsPageInner({
         }
       }
       setCredentialListRevision((value) => value + 1);
+      return true;
     },
     [credentialEvidenceScopeEpoch, credentialEvidenceScopeKey, featureAvailability.managerServiceBase, managementKey]
   );
@@ -7117,8 +7120,8 @@ function AccountsPageInner({
         if (!row.authIndex || !featureAvailability.managerServiceBase)
           return { status: 'error', error: 'current_credential_source_unavailable' };
         const refreshViaCommonChannel = async (): Promise<AccountQuotaRefreshOutcome> => {
-          await refreshHostCredentialQuota(String(row.authIndex));
-          return { status: 'success' };
+          const refreshed = await refreshHostCredentialQuota(String(row.authIndex));
+          return { status: refreshed ? 'success' : 'ignored' };
         };
         try {
           return await refreshViaCommonChannel();
@@ -7315,8 +7318,10 @@ function AccountsPageInner({
       });
       const generation = quotaRefreshGenerationRef.current;
       const isCurrentBatch = () =>
+        isMountedRef.current &&
         quotaRefreshGenerationRef.current === generation &&
-        oauthEditorConnectionFingerprintRef.current === connectionFingerprint;
+        oauthEditorConnectionFingerprintRef.current === connectionFingerprint &&
+        (!backendCredentialQuota || credentialEvidenceScopeEpochRef.current === credentialEvidenceScopeEpoch);
       const batchPromise = (async () => {
         setQuotaRefreshing(true);
         const blockedProviders = new Set<string>();
@@ -7440,6 +7445,7 @@ function AccountsPageInner({
           }
         } finally {
           if (
+            isMountedRef.current &&
             quotaRefreshBatchRef.current?.generation === generation &&
             quotaRefreshBatchRef.current.connectionFingerprint === connectionFingerprint
           ) {
@@ -7451,7 +7457,7 @@ function AccountsPageInner({
       quotaRefreshBatchRef.current = { connectionFingerprint, generation, promise: batchPromise };
       return batchPromise;
     },
-    [accountDisplayMode, connectionFingerprint, refreshQuotaForRow, showNotification, t]
+    [accountDisplayMode, backendCredentialQuota, connectionFingerprint, credentialEvidenceScopeEpoch, refreshQuotaForRow, showNotification, t]
   );
 
   const refreshAccountQuota = useCallback(
@@ -7469,12 +7475,16 @@ function AccountsPageInner({
 
       const generation = quotaRefreshGenerationRef.current;
       const isCurrentContext = () =>
+        isMountedRef.current &&
         quotaRefreshGenerationRef.current === generation &&
         oauthEditorConnectionFingerprintRef.current === connectionFingerprint;
 
       try {
         const result = await refreshQuotaForRow(row, mode);
-        if (!isCurrentContext() || result.status === 'ignored') return;
+        if (
+          !isCurrentContext() || result.status === 'ignored' ||
+          (backendCredentialQuota && credentialEvidenceScopeEpochRef.current !== credentialEvidenceScopeEpoch)
+        ) return;
 
         const rawName = row.accountLabel || row.fileName;
         const name = accountDisplayMode === 'full' ? rawName : maskQuotaAccountText(rawName);
@@ -7511,7 +7521,7 @@ function AccountsPageInner({
         }
       }
     },
-    [accountDisplayMode, connectionFingerprint, refreshQuotaForRow, showNotification, t]
+    [accountDisplayMode, backendCredentialQuota, connectionFingerprint, credentialEvidenceScopeEpoch, refreshQuotaForRow, showNotification, t]
   );
 
   const isManualQuotaRefreshing = (row: AccountRow): boolean =>

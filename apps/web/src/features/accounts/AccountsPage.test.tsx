@@ -23662,12 +23662,14 @@ describe('AccountsPage replacement flows', () => {
     postStatus = 200,
     planAfterRefresh,
     beforeRefreshResponse,
+    beforeInventoryResponse,
   }: {
     authIndex: string;
     queryVersion: number;
     postStatus?: number;
     planAfterRefresh?: () => { planType?: string; observedAtMs: number };
     beforeRefreshResponse?: (call: number) => Promise<number>;
+    beforeInventoryResponse?: () => Promise<void>;
   }) => {
     const scope = {
       instance_id: '11111111-1111-4111-8111-111111111111',
@@ -23758,6 +23760,7 @@ describe('AccountsPage replacement flows', () => {
           }
           return Response.json({ id: 'job', state: 'complete', pending: 0, failed: 0, items: plan ? [{ request: source, sourceId: quota.sourceId, subjectId: quota.subjectId, authIndex, targets: [target], stale: false, attempt: lastSuccess, lastSuccess }] : [] });
         }
+        if (url.includes('/usage-service/full-refresh')) await beforeInventoryResponse?.();
         return Response.json({
           scope,
           sources: [
@@ -23957,6 +23960,73 @@ describe('AccountsPage replacement flows', () => {
     await flushPromises();
     expect(countStatusReads()).toBe(reads);
     expect(getAccountCardText(renderer, key)).toContain('Plus');
+  });
+
+  it('does not POST after unmount during host refresh inventory under StrictMode', async () => {
+    const authIndex = '0123456789abcdef';
+    const file = { ...makeCodexFile('pending.json', authIndex, 'pending@example.com'), account_id: 'pending' };
+    mocks.files = [file];
+    const inventory = createDeferred<void>();
+    const { calls } = installHostQuotaHarness({ authIndex, queryVersion: 7,
+      beforeInventoryResponse: () => inventory.promise,
+    });
+    let renderer!: ReactTestRenderer;
+    await act(async () => { renderer = create(<StrictMode><AccountsPage /></StrictMode>); });
+    await flushPromises();
+    await act(async () => {
+      findAccountCardButtonByAriaLabel(renderer, getAuthFileSelectionKey(file), 'accounts.refresh_quota').props.onClick();
+    });
+    await flushPromises();
+    expect(calls.some(([url, init]) => url.includes('/usage-service/full-refresh') && init?.method === 'GET')).toBe(true);
+    expect(calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+    await act(async () => { renderer.unmount(); });
+    await act(async () => { inventory.resolve(); });
+    await flushPromises();
+    expect(calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
+  it.each(['summary', 'batch', 'detail'] as const)('ignores obsolete host %s completion after a Manager base-only change', async (mode) => {
+    const authIndex = '0123456789abcdef';
+    const file = { ...makeCodexFile('obsolete.json', authIndex, 'obsolete@example.com'), account_id: 'obsolete', plan_type: 'plus' };
+    mocks.files = [file];
+    const pending = createDeferred<number>();
+    const { calls } = installHostQuotaHarness({ authIndex, queryVersion: 7,
+      beforeRefreshResponse: () => pending.promise,
+      planAfterRefresh: () => ({ planType: 'free', observedAtMs: Date.now() }),
+    });
+    const renderer = await renderAccountsPage();
+    const key = getAuthFileSelectionKey(file);
+    if (mode === 'detail') {
+      await act(async () => { findSettingsButtonByName(renderer, file.name).props.onClick(); });
+      await act(async () => { findHostButtonByText(renderer, 'accounts.detail_tab_overview').props.onClick(); });
+    }
+    await act(async () => {
+      const button = mode === 'summary'
+        ? findAccountCardButtonByAriaLabel(renderer, key, 'accounts.refresh_quota')
+        : mode === 'batch'
+          ? findButtonByText(renderer, 'accounts.refresh_quota')
+          : renderer.root.findByType(Drawer).props.footer.props.children.find(
+            (child: unknown) => isValidElement<{ children: unknown }>(child) &&
+              child.type === Button && readText(child.props.children).includes('accounts.refresh_quota')
+          );
+      button.props.onClick();
+    });
+    await flushPromises();
+    expect(calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+    mocks.panelFeatureAvailability = {
+      ...mocks.panelFeatureAvailability,
+      managerServiceBase: 'http://other-manager.local:18317',
+    };
+    await act(async () => { renderer.update(<AccountsPage />); });
+    await flushPromises();
+    mocks.showNotification.mockClear();
+    const countStatusReads = () => calls.filter(([url]) => url.includes('/credential-quota?statuses=1')).length;
+    const reads = countStatusReads();
+    await act(async () => { pending.resolve(200); });
+    await flushPromises();
+    expect(countStatusReads()).toBe(reads);
+    expect(getAccountCardText(renderer, key)).toContain('Plus');
+    expect(mocks.showNotification).not.toHaveBeenCalled();
   });
 
   it('keeps explicit Core-direct WHAM plan through a later response without a plan', async () => {
