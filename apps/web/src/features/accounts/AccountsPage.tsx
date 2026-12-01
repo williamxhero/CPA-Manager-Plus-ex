@@ -206,9 +206,11 @@ import {
   quotaDisplayWindowsLookDepleted,
   selectCredentialQuotaWindowsObservation,
 } from '@/features/accounts/model/credentialQuotaListWindows';
+import { isCodexMainQuotaWindow } from '@/utils/quota/codexQuota';
 import {
   loadCredentialQuotaReadCache,
   saveCredentialQuotaReadCache,
+  type CodexMainInventory,
   type CredentialQuotaReadCache,
   type ScopedAccountHistory,
 } from '@/features/accounts/model/credentialQuotaWindowCache';
@@ -5374,12 +5376,19 @@ function AccountsPageInner({
             ...current,
             codexPlans: plans,
             windows: new Map(current.windows),
-            codexMainInventory: new Map<string, { binding: string; queryId: string }>(),
+            codexMainInventory: new Map<string, CodexMainInventory>(),
             resetCredits: new Map(current.resetCredits),
           };
           for (const target of targets) {
             const quota = byIndex.get(target.authIndex);
-            if (!quota) continue;
+            if (!quota) {
+              // Omission is not new evidence. Rendering still requires the current binding.
+              const prior = current.codexMainInventory.get(target.authIndex);
+              if (target.provider === CODEX_CONFIG.type && prior) {
+                next.codexMainInventory.set(target.authIndex, prior);
+              }
+              continue;
+            }
             const source =
               target.provider === CODEX_CONFIG.type
                 ? 'codex'
@@ -5389,23 +5398,58 @@ function AccountsPageInner({
                     ? 'antigravity'
                     : 'opencode-go';
             const observation = selectCredentialQuotaWindowsObservation(quota);
-            const windows = credentialQuotaListWindows(
+            let windows = credentialQuotaListWindows(
               observation?.windowsJson,
               source,
               observation?.observedAtMs
             );
-            if (windows.length > 0) next.windows.set(target.authIndex, windows);
-            if (source === 'codex' && quota.stale === false && observation &&
-                quota.attempt?.queryStatus === 'success' && quota.attempt.queryId === observation.queryId) {
-              const facts = readHostCodexObservation(quota, observation);
+            if (source === 'codex') {
               const binding = codexPlanBindingKey(quota);
-              if (binding && facts?.windowInventoryComplete === true &&
-                  Array.isArray(facts.windows) && facts.windows.some((window) =>
-                    !window.model && (window.name === 'primary' || window.name === 'secondary')
-                  ) && windows.length === facts.windows.length) {
-                next.codexMainInventory.set(target.authIndex, { binding, queryId: observation.queryId });
+              const authority = hostCodexPlanAuthority(quota);
+              const previous = current.codexMainInventory.get(target.authIndex);
+              const previousWindows = current.windows.get(target.authIndex) ?? [];
+              const complete = [observation, quota.lastSuccess]
+                .map((candidate) => ({ candidate, facts: readHostCodexObservation(quota, candidate) }))
+                .filter(({ facts }) => facts?.windowInventoryComplete === true)
+                .sort((a, b) => (b.facts?.observedAtMs ?? 0) - (a.facts?.observedAtMs ?? 0))[0];
+              if (binding && authority) {
+                const sameSource = previous?.authority === authority && previous.binding === binding;
+                let inventory = sameSource ? previous : undefined;
+                let main = sameSource ? previousWindows.filter(isCodexMainQuotaWindow) : [];
+                if (complete?.candidate && complete.facts &&
+                    (!inventory || complete.facts.observedAtMs > inventory.observedAtMs ||
+                      (complete.facts.observedAtMs === inventory.observedAtMs && complete.candidate.queryId !== inventory.queryId && quota.attempt?.queryId === complete.candidate.queryId && quota.stale === false))) {
+                  const { candidate, facts } = complete;
+                  const parsed = credentialQuotaListWindows(candidate.windowsJson, source, facts.observedAtMs);
+                  const nextMain = parsed.filter(isCodexMainQuotaWindow);
+                  if (nextMain.length > 0 && Array.isArray(facts.windows) && parsed.length === facts.windows.length &&
+                      facts.windows.some((window) => !window.model && (window.name === 'primary' || window.name === 'secondary'))) {
+                    inventory = { binding, authority, queryId: candidate.queryId, observedAtMs: facts.observedAtMs };
+                    main = nextMain;
+                  }
+                }
+                if (inventory && main.length > 0) {
+                  next.codexMainInventory.set(target.authIndex, inventory);
+                  // Only complete evidence can add or retire a main slot.
+                  // Partial reads may update progress for a known slot.
+                  const mainUpdates = windows.filter(isCodexMainQuotaWindow);
+                  windows = [
+                    ...main.map((window) => mainUpdates.find((update) =>
+                      update.kind === window.kind && update.limitWindowSeconds === window.limitWindowSeconds &&
+                      typeof update.observedAtMs === 'number' &&
+                      update.observedAtMs >= Math.max(inventory.observedAtMs, window.observedAtMs ?? 0)
+                    ) ?? window),
+                    ...windows.filter((window) => !isCodexMainQuotaWindow(window)),
+                  ];
+                } else if (previous && !sameSource) {
+                  // Do not leave a previous generation's windows in the host cache.
+                  next.windows.delete(target.authIndex);
+                }
+              } else if (previous) {
+                next.windows.delete(target.authIndex);
               }
             }
+            if (windows.length > 0) next.windows.set(target.authIndex, windows);
             const resetCredits =
               source === 'codex'
                 ? credentialQuotaResetCredits(observation?.windowsJson, observation?.observedAtMs)

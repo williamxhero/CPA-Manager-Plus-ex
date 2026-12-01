@@ -16,11 +16,18 @@ export interface ListWindowUsageRead {
   context: { pageKeys: string[]; identityByRowKey: Map<string, string>; asOfMs: number };
 }
 
+export interface CodexMainInventory {
+  binding: string;
+  authority: string;
+  queryId: string;
+  observedAtMs: number;
+}
+
 export interface CredentialQuotaReadCache {
   windows: Map<string, AccountQuotaDisplayWindow[]>;
-  // Retirement authority is never taken from local storage. Get a current
-  // authenticated status before suppressing any local window.
-  codexMainInventory: Map<string, { binding: string; queryId: string }>;
+  // A complete authenticated inventory is remembered for this binding only;
+  // retirement authority is never loaded from local storage.
+  codexMainInventory: Map<string, CodexMainInventory>;
   resetCredits: Map<string, CredentialQuotaResetCreditsEvidence>;
   resetCreditInvalidations: Map<string, number>;
   codexPlans: Map<string, HostCodexPlan>;

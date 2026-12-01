@@ -23687,6 +23687,7 @@ describe('AccountsPage replacement flows', () => {
     queryVersion,
     postStatus = 200,
     planAfterRefresh,
+    statusTransform,
     beforeRefreshResponse,
     beforeInventoryResponse,
   }: {
@@ -23694,6 +23695,7 @@ describe('AccountsPage replacement flows', () => {
     queryVersion: number;
     postStatus?: number;
     planAfterRefresh?: () => { planType?: string; observedAtMs: number; limitWindowSeconds?: number; windowInventoryComplete?: boolean; modelQueryStatus?: string };
+    statusTransform?: (status: Record<string, unknown>) => Record<string, unknown> | null;
     beforeRefreshResponse?: (call: number) => Promise<number>;
     beforeInventoryResponse?: () => Promise<void>;
   }) => {
@@ -23762,7 +23764,10 @@ describe('AccountsPage replacement flows', () => {
         if (url.includes('/credential-policy?'))
           return Response.json({ ...quota, subjectId: 'local-policy-hash' });
         const status = { ...quota, protocol: 'codex-oauth-wham', accountProvenance: 'selected_oauth_account', stale: false, attempt: lastSuccess, lastSuccess };
-        if (url.includes('/credential-quota?statuses=1')) return Response.json({ statuses: [status] });
+        if (url.includes('/credential-quota?statuses=1')) {
+          const transformed = statusTransform ? statusTransform(status) : status;
+          return Response.json({ statuses: transformed ? [transformed] : [] });
+        }
         if (url.includes('/credential-quota?')) return Response.json(status);
         if (init?.method === 'POST') {
           const status = beforeRefreshResponse ? await beforeRefreshResponse(++refreshes) : postStatus;
@@ -23805,6 +23810,52 @@ describe('AccountsPage replacement flows', () => {
     );
     return { calls, source, quota };
   };
+
+  it.each(['failed', 'incomplete', 'omitted'] as const)(
+    'does not restore retired windows on an already-open page after a %s refresh',
+    async (secondRead) => {
+      const authIndex = '0123456789abcdef';
+      const file = { ...makeCodexFile('bound.json', authIndex, 'bound@example.com'), planType: 'free' };
+      const key = getAuthFileSelectionKey(file);
+      const now = Date.now();
+      mocks.files = [file];
+      mocks.quotaDisplayWindowsOverride = (['five_hour', 'weekly'] as const).map((kind) =>
+        buildAccountQuotaDisplayWindow({
+          key: kind === 'five_hour' ? 'five-hour' : kind, kind, source: 'codex',
+          label: kind === 'weekly' ? 'Weekly' : '5h', remainingPercent: 80,
+          usedPercent: 20, resetLabel: '', resetAtMs: now + 3_600_000,
+          windowMode: 'fixed', limitWindowSeconds: kind === 'five_hour' ? 18000 : 604800,
+          modelScope: { kind: 'all', complete: true }, nowMs: now,
+        })
+      );
+      let reads = 0;
+      installHostQuotaHarness({ authIndex, queryVersion: 7, planAfterRefresh: () => ({
+        planType: 'free', observedAtMs: now + reads, limitWindowSeconds: 2592000,
+        windowInventoryComplete: ++reads === 1,
+      }), statusTransform: (status) => secondRead === 'omitted' && reads > 1 ? null : secondRead === 'failed' && reads > 1 ? {
+        ...status,
+        stale: true,
+        lastSuccess: firstSuccess.value,
+        attempt: { queryId: 'failed', queryStatus: 'network_error', observedAtMs: now + reads },
+      } : status });
+      const firstSuccess: { value?: unknown } = {};
+      const renderer = await renderAccountsPage();
+      const refresh = async () => {
+        await act(async () => { findAccountCardButtonByAriaLabel(renderer, key, 'accounts.refresh_quota').props.onClick(); });
+        await flushPromises();
+      };
+      expect(getAccountCardText(renderer, key)).toContain('5h');
+      await refresh();
+      firstSuccess.value = await fetch('/usage-service/credential-quota?authIndex=' + authIndex)
+        .then((resp) => resp.json()).then((status) => status.lastSuccess as unknown);
+      expect(getAccountCardText(renderer, key)).toContain('Monthly');
+      expect(getAccountCardText(renderer, key)).not.toContain('5h');
+      await refresh();
+      expect(getAccountCardText(renderer, key)).toContain('Monthly');
+      expect(getAccountCardText(renderer, key)).not.toContain('5h');
+      expect(getAccountCardText(renderer, key)).not.toContain('Weekly');
+    }
+  );
 
   it.each([true, false, undefined])('uses only an explicitly complete Codex inventory (complete=%s)', async (windowInventoryComplete) => {
     const authIndex = '0123456789abcdef';
