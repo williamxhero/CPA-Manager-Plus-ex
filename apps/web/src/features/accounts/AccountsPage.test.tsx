@@ -13936,9 +13936,8 @@ describe('AccountsPage replacement flows', () => {
     vi.spyOn(CODEX_CONFIG, 'fetchQuota').mockImplementation(() => quotaResult.promise);
     const renderer = await renderAccountsPage();
 
-    let refreshPromise!: Promise<void>;
     await act(async () => {
-      refreshPromise = findAccountCardButtonByAriaLabel(
+      findAccountCardButtonByAriaLabel(
         renderer,
         'codex-preserved.json\u0000auth-preserved',
         'accounts.refresh_quota'
@@ -13951,10 +13950,10 @@ describe('AccountsPage replacement flows', () => {
       renderer.root.findByType(AccountQuotaTab).props.detailView.quota.windows[0].usedPercent
     ).toBe(25);
     expect(readText(renderer.root.findByType(AccountQuotaTab))).toContain('75%');
-    quotaResult.reject(new Error('provider unavailable'));
     await act(async () => {
-      await refreshPromise;
+      quotaResult.reject(new Error('provider unavailable'));
     });
+    await flushPromises();
 
     expect(mocks.quotaState.setCodexQuota).toHaveBeenCalledTimes(1);
     const updater = mocks.quotaState.setCodexQuota.mock.calls[0]?.[0] as (
@@ -13965,6 +13964,7 @@ describe('AccountsPage replacement flows', () => {
     ];
     expect(failedState.status).toBe('error');
     expect(failedState.windows).toEqual(previousQuota.windows);
+    expect(mocks.invalidateModels).toHaveBeenCalledWith(file, 'not_updated', false);
     mocks.quotaState.codexQuota = { [storeKey]: failedState };
     await act(async () => {
       renderer.update(<AccountsPage />);
@@ -23693,7 +23693,7 @@ describe('AccountsPage replacement flows', () => {
     authIndex: string;
     queryVersion: number;
     postStatus?: number;
-    planAfterRefresh?: () => { planType?: string; observedAtMs: number };
+    planAfterRefresh?: () => { planType?: string; observedAtMs: number; limitWindowSeconds?: number; windowInventoryComplete?: boolean; modelQueryStatus?: string };
     beforeRefreshResponse?: (call: number) => Promise<number>;
     beforeInventoryResponse?: () => Promise<void>;
   }) => {
@@ -23761,7 +23761,7 @@ describe('AccountsPage replacement flows', () => {
         calls.push([url, init]);
         if (url.includes('/credential-policy?'))
           return Response.json({ ...quota, subjectId: 'local-policy-hash' });
-        const status = { ...quota, protocol: 'codex-oauth-wham', accountProvenance: 'selected_oauth_account', stale: false, lastSuccess };
+        const status = { ...quota, protocol: 'codex-oauth-wham', accountProvenance: 'selected_oauth_account', stale: false, attempt: lastSuccess, lastSuccess };
         if (url.includes('/credential-quota?statuses=1')) return Response.json({ statuses: [status] });
         if (url.includes('/credential-quota?')) return Response.json(status);
         if (init?.method === 'POST') {
@@ -23780,11 +23780,11 @@ describe('AccountsPage replacement flows', () => {
                 queryStatus: 'success', protocol: 'codex-oauth-wham',
                 accountProvenance: 'selected_oauth_account', timestampProvenance: 'upstream_http_date',
                 ...plan,
-                windows: [{ name: 'primary', usedPercent: 25, remainingFraction: 0.75, limitWindowSeconds: 18000 }],
+                windows: [{ name: 'primary', usedPercent: 25, remainingFraction: 0.75, limitWindowSeconds: plan.limitWindowSeconds ?? 18000, resetAt: new Date(plan.observedAtMs + 86_400_000).toISOString() }],
               }),
             };
           }
-          return Response.json({ id: 'job', state: 'complete', pending: 0, failed: 0, items: plan ? [{ request: source, sourceId: quota.sourceId, subjectId: quota.subjectId, authIndex, targets: [target], stale: false, attempt: lastSuccess, lastSuccess }] : [] });
+          return Response.json({ id: 'job', state: 'complete', pending: 0, failed: 0, items: plan ? [{ request: source, targets: [target], stale: false, attempt: lastSuccess, lastSuccess }] : [] });
         }
         if (url.includes('/usage-service/full-refresh')) await beforeInventoryResponse?.();
         return Response.json({
@@ -23805,6 +23805,103 @@ describe('AccountsPage replacement flows', () => {
     );
     return { calls, source, quota };
   };
+
+  it.each([true, false, undefined])('uses only an explicitly complete Codex inventory (complete=%s)', async (windowInventoryComplete) => {
+    const authIndex = '0123456789abcdef';
+    const file = { ...makeCodexFile('bound.json', authIndex, 'bound@example.com'), planType: 'plus' };
+    mocks.files = [file];
+    mocks.panelFeatureAvailability.requestMonitoringAvailable = true;
+    const nowMs = Date.now();
+    mocks.quotaState.codexQuota = buildCredentialScopedQuotaRecord(file, {
+      status: 'success', windows: [{
+        id: 'five-hour', label: '5h', modelScope: CODEX_MAIN_SCOPE,
+        usedPercent: 100, limitWindowSeconds: 18000, resetLabel: '', resetAtMs: nowMs + 3_600_000,
+      }],
+    });
+    mocks.quotaDisplayWindowsOverride = (['five_hour', 'weekly'] as const).map((kind) =>
+      buildAccountQuotaDisplayWindow({
+        key: kind === 'five_hour' ? 'five-hour' : kind,
+        kind,
+        label: kind === 'five_hour' ? '5h' : 'Weekly',
+        remainingPercent: 80,
+        usedPercent: 20,
+        resetAtMs: nowMs + 3_600_000,
+        resetLabel: '',
+        source: 'codex',
+        windowMode: 'fixed',
+        limitWindowSeconds: kind === 'five_hour' ? 18000 : 604800,
+        modelScope: { kind: 'all', complete: true },
+        nowMs,
+      })
+    );
+    installHostQuotaHarness({ authIndex, queryVersion: 7, planAfterRefresh: () => ({
+      planType: 'free', observedAtMs: nowMs, limitWindowSeconds: 2592000, windowInventoryComplete,
+    }) });
+    const key = getAuthFileSelectionKey(file);
+    vi.mocked(accountQuotaSnapshotApi.query).mockResolvedValue({
+      generated_at_ms: nowMs,
+      items: [{ row_key: key, account_key: key, provider: 'codex', windows: [
+        {
+          provider_window_id: 'weekly', window_kind: 'weekly', window_mode: 'fixed',
+          model_scope_kind: 'all', source: 'api_query', boundary_accuracy: 'exact',
+          observed_at_ms: nowMs - 30_000, cycle_start_ms: nowMs - 600_000,
+          cycle_end_ms: nowMs + 3_600_000, duration_seconds: 604800, stale: false,
+        },
+        {
+          provider_window_id: 'spark-five-hour', window_kind: 'five_hour', window_mode: 'fixed',
+          model_scope_kind: 'models', model_ids: ['gpt-5.3-codex-spark'],
+          source: 'api_query', boundary_accuracy: 'exact', observed_at_ms: nowMs - 30_000,
+          cycle_start_ms: nowMs - 600_000, cycle_end_ms: nowMs + 3_600_000,
+          duration_seconds: 18000, stale: false,
+        },
+      ] }],
+    });
+    const renderer = await renderAccountsPage();
+    const quotaText = () => getAccountCardText(renderer, key);
+    expect(quotaText()).toContain('5h');
+    await act(async () => {
+      findAccountCardButtonByAriaLabel(renderer, key, 'accounts.refresh_quota').props.onClick();
+    });
+    await flushPromises();
+    if (windowInventoryComplete) {
+      expect(quotaText()).not.toContain('5h');
+      expect(quotaText()).not.toContain('Weekly');
+      expect(quotaText()).toContain('Monthly');
+      const filter = renderer.root.findAllByType(Select).find((node) => node.props.ariaLabel === 'accounts.plan_filter');
+      await act(async () => { filter?.props.onChange('free'); });
+      expect(getAccountListItemTexts(renderer)).toHaveLength(1);
+      const quotaFilter = renderer.root.findAllByType(Select).find((node) => node.props.ariaLabel === 'accounts.quota_filter');
+      expect(quotaFilter).toBeDefined();
+      await act(async () => { quotaFilter?.props.onChange('ge50'); });
+      expect(getAccountListItemTexts(renderer)).toHaveLength(1);
+      await openCodexQuotaTab(renderer, file.name);
+      const windows = renderer.root.findByType(AccountQuotaTab).props.detailView.quota.windows as Array<{ providerWindowId: string }>;
+      expect(windows.map((window) => window.providerWindowId).sort()).toEqual(['monthly', 'spark-five-hour']);
+      const [lastUsageCall] = mocks.getAccountWindowUsage.mock.calls.slice(-1);
+      expect(lastUsageCall).toBeDefined();
+      const usedWindowIds = lastUsageCall?.[2].windows.map((window) => window.provider_window_id);
+      expect([...new Set(usedWindowIds)].sort()).toEqual(['monthly', 'spark-five-hour']);
+    } else {
+      expect(quotaText()).toContain('5h');
+    }
+  });
+
+  it.each(['success', 'network_error', undefined])('publishes Codex model refresh status %s to the selected credential only', async (modelQueryStatus) => {
+    const authIndex = '0123456789abcdef';
+    const file = makeCodexFile('bound.json', authIndex, 'bound@example.com');
+    const other = makeCodexFile(file.name, 'fedcba9876543210', 'other@example.com');
+    mocks.files = [file, other];
+    installHostQuotaHarness({ authIndex, queryVersion: 7, planAfterRefresh: () => ({
+      planType: 'free', observedAtMs: Date.now(), modelQueryStatus,
+    }) });
+    const renderer = await renderAccountsPage();
+    await act(async () => {
+      findAccountCardButtonByAriaLabel(renderer, getAuthFileSelectionKey(file), 'accounts.refresh_quota').props.onClick();
+    });
+    await flushPromises();
+    expect(mocks.invalidateModels).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateModels).toHaveBeenCalledWith(file, modelQueryStatus === 'success' ? 'success' : 'not_updated', false);
+  });
 
   it('resolves the selected Codex refresh plan consistently in list, detail and filter', async () => {
     const authIndex = '0123456789abcdef';
@@ -23899,7 +23996,10 @@ describe('AccountsPage replacement flows', () => {
       modified: 1_100,
     } as AuthFileItem;
     mocks.files = [file];
-    const { calls, source } = installHostQuotaHarness({ authIndex, queryVersion: 7 });
+    const { calls, source } = installHostQuotaHarness({
+      authIndex, queryVersion: 7,
+      planAfterRefresh: () => ({ planType: 'free', modelQueryStatus: 'success', observedAtMs: Date.now() }),
+    });
     const renderer = await renderAccountsPage();
 
     await act(async () => {
@@ -23923,6 +24023,7 @@ describe('AccountsPage replacement flows', () => {
     expect(posts).toHaveLength(1);
     expect(posts[0][0]).toBe('http://manager.local:18317/usage-service/full-refresh');
     expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ purpose: 'manual', source });
+    expect(mocks.invalidateModels).toHaveBeenCalledWith(mocks.files[0], 'success', false);
   });
 
   it('reports a post-adoption quota failure separately from the confirmed reauthentication', async () => {

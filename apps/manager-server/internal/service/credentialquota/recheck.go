@@ -14,7 +14,7 @@ var ErrRecheckCovered = errors.New("quota reset already rechecked")
 // The terminal fence is checked while holding the same lock as publication so
 // that a finishing hourly/manual acquisition cannot start a duplicate probe.
 func (s *Service) StartRecheck(ctx context.Context, q Query, requiredFrom int64) (Job, error) {
-	return s.start(ctx, q, requiredFrom)
+	return s.start(ctx, q, requiredFrom, false)
 }
 
 // RecheckQueryStartedAt returns the latest terminal acquisition start for this

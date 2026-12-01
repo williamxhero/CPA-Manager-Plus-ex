@@ -1,5 +1,5 @@
 import type { AuthFileItem, CodexPlanObservation } from '@/types';
-import type { CredentialQuotaStatus } from '@/services/api/credentialQuota';
+import type { CredentialQuotaObservation, CredentialQuotaStatus, QuotaBinding, QuotaWindows } from '@/services/api/credentialQuota';
 import { explicitCodexPlan, resolveCodexPlanType } from '@/utils/quota/resolvers';
 
 // Boot/revision are request preconditions, not credential generations. Target
@@ -42,23 +42,24 @@ export const hostCodexPlanAuthority = (status: CredentialQuotaStatus): string | 
     : null;
 };
 
-export const readHostCodexPlan = (
+type HostCodexObservation = QuotaBinding & Partial<QuotaWindows> & {
+  observedAtMs: number;
+  queryStatus: string;
+  protocol: string;
+  timestampProvenance: string;
+  sourceVersion: string;
+  planType?: unknown;
+};
+
+export const readHostCodexObservation = (
   status: CredentialQuotaStatus,
-  authority: string
-): HostCodexPlan | null => {
-  const obs = status.lastSuccess;
+  obs: CredentialQuotaObservation | undefined
+): HostCodexObservation | null => {
   const binding = codexPlanBindingKey(status);
-  if (!binding || obs?.queryStatus !== 'success' || !obs.queryId || !obs.windowsJson) return null;
+  if (!binding || !hostCodexPlanAuthority(status) || obs?.queryStatus !== 'success' || !obs.queryId || !obs.windowsJson) return null;
   try {
-    const payload = JSON.parse(obs.windowsJson) as CredentialQuotaStatus & {
-      planType: unknown;
-      observedAtMs: number;
-      timestampProvenance: string;
-      queryStatus: string;
-    };
-    const planType = explicitCodexPlan(payload.planType);
+    const payload = JSON.parse(obs.windowsJson) as HostCodexObservation;
     if (
-      !planType ||
       !Number.isSafeInteger(payload.observedAtMs) ||
       payload.observedAtMs <= 0 ||
       payload.observedAtMs !== obs.observedAtMs ||
@@ -68,18 +69,23 @@ export const readHostCodexPlan = (
       payload.timestampProvenance !== 'upstream_http_date' ||
       payload.sourceVersion !== status.sourceVersion ||
       codexPlanBindingKey(payload) !== binding
-    )
-      return null;
-    return {
-      planType,
-      observedAtMs: payload.observedAtMs,
-      queryId: obs.queryId,
-      authority,
-      binding,
-    };
+    ) return null;
+    return payload;
   } catch {
     return null;
   }
+};
+
+export const readHostCodexPlan = (
+  status: CredentialQuotaStatus,
+  authority: string
+): HostCodexPlan | null => {
+  const obs = status.lastSuccess;
+  const payload = readHostCodexObservation(status, obs);
+  const planType = explicitCodexPlan(payload?.planType);
+  const binding = codexPlanBindingKey(status);
+  if (!obs || !planType || !binding) return null;
+  return { planType, observedAtMs: obs.observedAtMs, queryId: obs.queryId, authority, binding };
 };
 
 export const hostCodexPlanReadKey = (scope: string, authIndex: string): string =>

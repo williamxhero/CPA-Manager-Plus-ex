@@ -32,26 +32,27 @@ type SourceRequest struct {
 	Credential *cq.Query `json:"credential,omitempty"`
 }
 type SourceStatus struct {
-	WalletProof      *WalletMembership        `json:"walletProof,omitempty"`
-	SharedWallet     *SharedWalletObservation `json:"sharedWallet,omitempty"`
-	RetryNotBeforeMS int64                    `json:"retryNotBeforeMs"`
-	QueryCapable     bool                     `json:"queryCapable"`
-	ID               string                   `json:"id,omitempty"`
-	Request          SourceRequest            `json:"request"`
-	Targets          []rc.Target              `json:"targets,omitempty"`
-	AuthIndex        string                   `json:"authIndex,omitempty"`
-	SourceID         string                   `json:"sourceId,omitempty"`
-	SubjectID        string                   `json:"subjectId,omitempty"`
-	QueryVersion     int64                    `json:"queryVersion,omitempty"`
-	SourceVersion    string                   `json:"sourceVersion,omitempty"`
-	State            string                   `json:"state"`
-	Reason           string                   `json:"reason,omitempty"`
-	ManualDisabled   bool                     `json:"manualDisabled"`
-	Queried          bool                     `json:"queried"`
-	Attempt          *balance.Observation     `json:"attempt,omitempty"`
-	LastSuccess      *balance.Observation     `json:"lastSuccess,omitempty"`
-	Stale            bool                     `json:"stale"`
-	NextDueMS        int64                    `json:"nextDueMs"`
+	credentialProtocol string                   // from the current authenticated inventory
+	WalletProof        *WalletMembership        `json:"walletProof,omitempty"`
+	SharedWallet       *SharedWalletObservation `json:"sharedWallet,omitempty"`
+	RetryNotBeforeMS   int64                    `json:"retryNotBeforeMs"`
+	QueryCapable       bool                     `json:"queryCapable"`
+	ID                 string                   `json:"id,omitempty"`
+	Request            SourceRequest            `json:"request"`
+	Targets            []rc.Target              `json:"targets,omitempty"`
+	AuthIndex          string                   `json:"authIndex,omitempty"`
+	SourceID           string                   `json:"sourceId,omitempty"`
+	SubjectID          string                   `json:"subjectId,omitempty"`
+	QueryVersion       int64                    `json:"queryVersion,omitempty"`
+	SourceVersion      string                   `json:"sourceVersion,omitempty"`
+	State              string                   `json:"state"`
+	Reason             string                   `json:"reason,omitempty"`
+	ManualDisabled     bool                     `json:"manualDisabled"`
+	Queried            bool                     `json:"queried"`
+	Attempt            *balance.Observation     `json:"attempt,omitempty"`
+	LastSuccess        *balance.Observation     `json:"lastSuccess,omitempty"`
+	Stale              bool                     `json:"stale"`
+	NextDueMS          int64                    `json:"nextDueMs"`
 }
 type Inventory struct {
 	connection           rc.InventoryConnection
@@ -64,6 +65,7 @@ type Inventory struct {
 	Sources              []SourceStatus `json:"sources"`
 }
 type Item struct {
+	refreshModels        bool // validated selected Codex manual request; not a public query field
 	resetRequiredFromMS  int64
 	ExplicitRefresh      bool   `json:"explicitRefresh,omitempty"`
 	AdmissionNotBeforeMS int64  `json:"admissionNotBeforeMs,omitempty"`

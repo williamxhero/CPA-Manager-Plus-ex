@@ -81,6 +81,46 @@ describe('useAuthFilesModels', () => {
     });
   };
 
+  it('supersedes an old model read when Core publishes the selected credential models', async () => {
+    await mount();
+    let resolveOld!: (models: AuthFileModelItem[]) => void;
+    mocks.getModelsForAuthFile.mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve; }));
+    let oldRead!: Promise<void>;
+    await act(async () => { oldRead = latest!.showModels(file); });
+    mocks.getModelsForAuthFile.mockResolvedValueOnce([{ id: 'new-model' }]);
+    await act(async () => { latest!.invalidateModels(file, 'success'); });
+    await act(async () => { resolveOld([{ id: 'old-model' }]); await oldRead; });
+    expect(latest?.modelsList).toEqual([{ id: 'new-model' }]);
+    expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('reloads the selected models on the next open without invalidating another auth', async () => {
+    await mount();
+    const other = { ...file, id: 'another-runtime', authIndex: 'auth-2' };
+    await act(async () => { await latest!.showModels(file); await latest!.showModels(other); });
+    await act(async () => { latest!.invalidateModels(file, 'success', false); });
+    await act(async () => { await latest!.showModels(other); });
+    expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(2);
+    mocks.getModelsForAuthFile.mockResolvedValueOnce([{ id: 'new-model' }]);
+    await act(async () => { await latest!.showModels(file); });
+    expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(3);
+    expect(latest?.modelsList).toEqual([{ id: 'new-model' }]);
+  });
+
+  it('keeps known models and marks provider refresh as not updated instead of showing an empty catalog', async () => {
+    await mount();
+    await act(async () => { await latest!.showModels(file); });
+    await act(async () => { latest!.invalidateModels(file, 'not_updated'); });
+    expect(latest?.modelsList).toEqual([{ id: 'gpt-5-codex' }]);
+    expect(latest?.modelsError).toBe('not_updated');
+    expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(1);
+    mocks.getModelsForAuthFile.mockResolvedValueOnce([]);
+    await act(async () => { await latest!.refreshModels(file); });
+    expect(latest?.modelsList).toEqual([{ id: 'gpt-5-codex' }]);
+    expect(latest?.modelsError).toBe('not_updated');
+    expect(mocks.showNotification).not.toHaveBeenCalled();
+  });
+
   it('loads models by runtime identity and caches provider definitions', async () => {
     await mount();
 

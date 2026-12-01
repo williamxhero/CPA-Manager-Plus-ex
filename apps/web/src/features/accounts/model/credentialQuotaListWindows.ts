@@ -8,6 +8,7 @@ import type { CodexQuotaState } from '@/types';
 import {
   inferCodexQuotaScopeFromProviderWindowId,
   isCodexMainQuotaModelScope,
+  isCodexMainQuotaWindow,
 } from '@/utils/quota/codexQuota';
 
 type StoredWindow = {
@@ -185,10 +186,10 @@ const windowsJsonLooksDepleted = (raw?: string): boolean => {
 };
 
 /** Prefer a live insufficient attempt over a healthier cached lastSuccess. */
-export function selectCredentialQuotaWindowsObservation(status: {
-  attempt?: { queryStatus?: string; windowsJson?: string; observedAtMs?: number };
-  lastSuccess?: { queryStatus?: string; windowsJson?: string; observedAtMs?: number };
-}): { windowsJson?: string; observedAtMs?: number } | undefined {
+export function selectCredentialQuotaWindowsObservation<T extends { queryStatus?: string; windowsJson?: string; observedAtMs?: number }>(status: {
+  attempt?: T;
+  lastSuccess?: T;
+}): T | undefined {
   const attempt =
     status.attempt?.queryStatus === 'success' && status.attempt.windowsJson
       ? status.attempt
@@ -218,9 +219,22 @@ const quotaWindowObservedAtMs = (window: AccountQuotaDisplayWindow): number => {
 
 export function mergeCredentialQuotaListWindows(
   local: AccountQuotaDisplayWindow[],
-  credential: AccountQuotaDisplayWindow[]
+  credential: AccountQuotaDisplayWindow[],
+  codexMainInventoryComplete = false
 ): AccountQuotaDisplayWindow[] {
   if (credential.length === 0) return local;
+  if (codexMainInventoryComplete) {
+    // Only the main pool has retirement authority here. Keep local evidence
+    // for unrelated model scopes, using the ordinary matching rules there.
+    const main = credential.filter(isCodexMainQuotaWindow);
+    return [
+      ...main,
+      ...mergeCredentialQuotaListWindows(
+        local.filter((window) => !isCodexMainQuotaWindow(window)),
+        credential.filter((window) => !isCodexMainQuotaWindow(window))
+      ),
+    ];
+  }
   const remoteKinds = new Set(credential.map((window) => window.kind));
   const codexScope = (window: AccountQuotaDisplayWindow): string | null => {
     if (window.source && window.source !== 'codex') return null;

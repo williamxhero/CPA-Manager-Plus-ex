@@ -13,6 +13,7 @@ import (
 
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/collector"
 	cq "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/credentialquota"
+	fr "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/fullrefresh"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/testutil"
 )
@@ -146,13 +147,161 @@ func TestCredentialQuotaRejectsStaleIssuedIdentityBeforeUpstreamQuery(t *testing
 	}
 }
 
+func TestSelectedCredentialQuotaModelQueryIntent(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		purpose fr.Purpose
+		oldCore bool
+	}{
+		{"manual", fr.Manual, false}, {"periodic", fr.Periodic, false},
+		{"recovery", fr.Recovery, false}, {"old-core", fr.Manual, true},
+	} {
+		purpose := tc.purpose
+		t.Run(tc.name, func(t *testing.T) {
+			seen := make(chan *bool, 2)
+			server, _ := sourceViewContractServer(t, sourceViewContractCase{query: func(w http.ResponseWriter, r *http.Request) {
+				var q struct {
+					cq.Query
+					RefreshModels *bool `json:"refreshModels"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+					t.Errorf("decode scoped request: %v", err)
+				}
+				seen <- q.RefreshModels
+				if tc.oldCore && q.RefreshModels != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":"invalid_query"}`))
+					return
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}})
+			handler := server.Handler()
+			path := "/usage-service/full-refresh"
+			rr := testutil.Request(t, handler, http.MethodGet, path, "", testutil.AdminKey)
+			testutil.RequireStatus(t, rr, http.StatusOK)
+			var inv fr.Inventory
+			testutil.DecodeJSON(t, rr, &inv)
+			for _, source := range inv.Sources {
+				if source.Request.Kind != fr.Credential || !source.QueryCapable {
+					continue
+				}
+				body := mustJSON(t, map[string]any{"purpose": purpose, "source": source.Request})
+				if purpose == fr.Periodic {
+					injected := strings.Replace(body, `"credential":{`, `"credential":{"refreshModels":true,`, 1)
+					if injected == body {
+						t.Fatal("intent injection fixture missing credential")
+					}
+					rr = testutil.Request(t, handler, http.MethodPost, path, injected, testutil.AdminKey)
+					testutil.RequireStatus(t, rr, http.StatusBadRequest)
+				}
+				rr = testutil.Request(t, handler, http.MethodPost, path, body, testutil.AdminKey)
+				testutil.RequireStatus(t, rr, http.StatusAccepted)
+				select {
+				case refreshModels := <-seen:
+					if (purpose == fr.Manual && (refreshModels == nil || !*refreshModels)) || (purpose != fr.Manual && refreshModels != nil) {
+						t.Fatalf("selected %s sent refreshModels=%v", purpose, refreshModels)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("no selected Core query")
+				}
+				if tc.oldCore {
+					select {
+					case mode := <-seen:
+						if mode != nil {
+							t.Fatal("legacy retry still sent refreshModels")
+						}
+					case <-time.After(5 * time.Second):
+						t.Fatal("no quota-only fallback for old Core")
+					}
+				}
+				return
+			}
+			t.Fatal("fixture has no queryable credential")
+		})
+	}
+}
+
+func TestSelectedCredentialQuotaModelQueryWaitsForQuotaOnlyFlight(t *testing.T) {
+	seen := make(chan bool, 2)
+	release := make(chan struct{})
+	server, _ := sourceViewContractServer(t, sourceViewContractCase{query: func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			RefreshModels bool `json:"refreshModels"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+			t.Errorf("decode scoped request: %v", err)
+		}
+		seen <- q.RefreshModels
+		if !q.RefreshModels {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}})
+	defer close(release)
+	handler := server.Handler()
+	path := "/usage-service/full-refresh"
+	start := func(purpose fr.Purpose) fr.Progress {
+		t.Helper()
+		rr := testutil.Request(t, handler, http.MethodGet, path, "", testutil.AdminKey)
+		testutil.RequireStatus(t, rr, http.StatusOK)
+		var inv fr.Inventory
+		testutil.DecodeJSON(t, rr, &inv)
+		for _, source := range inv.Sources {
+			if source.Request.Kind != fr.Credential || !source.QueryCapable {
+				continue
+			}
+			body := mustJSON(t, map[string]any{"purpose": purpose, "source": source.Request})
+			rr = testutil.Request(t, handler, http.MethodPost, path, body, testutil.AdminKey)
+			testutil.RequireStatus(t, rr, http.StatusAccepted)
+			var progress fr.Progress
+			testutil.DecodeJSON(t, rr, &progress)
+			return progress
+		}
+		t.Fatal("fixture has no queryable credential")
+		return fr.Progress{}
+	}
+	periodic := start(fr.Periodic)
+	select {
+	case mode := <-seen:
+		if mode {
+			t.Fatal("periodic refresh set model intent")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no periodic Core query")
+	}
+	manual := start(fr.Manual)
+	if manual.ID == periodic.ID {
+		t.Fatal("selected manual refresh joined a quota-only flight")
+	}
+	select {
+	case <-seen:
+		t.Fatal("selected refresh replaced a running quota-only flight")
+	case <-time.After(350 * time.Millisecond):
+	}
+	release <- struct{}{}
+	select {
+	case mode := <-seen:
+		if !mode {
+			t.Fatal("selected refresh lost model intent after waiting")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no manual Core query after quota-only completion")
+	}
+}
+
 func TestCredentialQuotaPlanRefreshReadback(t *testing.T) {
-	for _, tc := range []struct{ name, field, want string }{
-		{"free", `,"planType":"free"`, "free"},
-		{"plus", `,"planType":"plus"`, "plus"},
-		{"old-core", "", ""},
-		{"unknown", `,"planType":"future-tier"`, ""},
-		{"wrong-json-type", `,"planType":{"raw":"free"}`, ""},
+	for _, tc := range []struct {
+		name, field, want, wantModelStatus string
+		wantInventory                      bool
+	}{
+		{name: "free", field: `,"planType":"free","windowInventoryComplete":true,"modelQueryStatus":"auth_error"`, want: "free", wantInventory: true, wantModelStatus: "auth_error"},
+		{name: "plus", field: `,"planType":"plus"`, want: "plus"},
+		{name: "old-core"},
+		{name: "unknown", field: `,"planType":"future-tier"`},
+		{name: "wrong-json-type", field: `,"planType":{"raw":"free"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			at := time.Now().Add(-30 * time.Second).Truncate(time.Millisecond)
@@ -161,12 +310,16 @@ func TestCredentialQuotaPlanRefreshReadback(t *testing.T) {
 				if json.NewDecoder(r.Body).Decode(&q) != nil || q.SourceID != "source-view-id" || q.SubjectID != "subject-view-id" {
 					t.Error("refresh did not use the issued source identity")
 				}
+				duration := int64(18000)
+				if tc.wantInventory {
+					duration = 2592000
+				}
 				body := mustJSON(t, map[string]any{
 					"scope": q.Scope, "targets": q.Targets, "sourceVersion": q.SourceVersion,
 					"protocolVersion": 1, "protocol": "codex-oauth-wham", "queryStatus": "success",
 					"timestampProvenance": "upstream_http_date", "accountProvenance": "selected_oauth_account",
 					"observedAtMs": at.UnixMilli(), "receivedAtMs": time.Now().UnixMilli(),
-					"windows": []cq.Window{{Name: "primary", UsedPercent: 25, RemainingFraction: .75, ResetAt: at.Add(time.Hour).Format(time.RFC3339Nano), SourceStatus: "allowed", LimitWindowSeconds: 18000}},
+					"windows": []cq.Window{{Name: "primary", UsedPercent: 25, RemainingFraction: .75, ResetAt: at.Add(time.Hour).Format(time.RFC3339Nano), SourceStatus: "allowed", LimitWindowSeconds: duration}},
 				})
 				_, _ = w.Write([]byte(strings.TrimSuffix(body, "}") + tc.field + "}"))
 			}})
@@ -198,12 +351,21 @@ func TestCredentialQuotaPlanRefreshReadback(t *testing.T) {
 				t.Fatalf("status lost successful current read or observation time: %+v", readback)
 			}
 			var payload struct {
-				PlanType     string
-				ObservedAtMS int64
-				Windows      []cq.Window
+				PlanType                string
+				ObservedAtMS            int64
+				Windows                 []cq.Window
+				WindowInventoryComplete *bool
+				ModelQueryStatus        string
 			}
 			if err := json.Unmarshal([]byte(readback.LastSuccess.WindowsJSON), &payload); err != nil || payload.PlanType != tc.want || payload.ObservedAtMS != at.UnixMilli() || len(payload.Windows) != 1 {
 				t.Fatalf("persisted payload = %s, want plan %q and unchanged window/time (decode: %v)", readback.LastSuccess.WindowsJSON, tc.want, err)
+			}
+			if tc.wantInventory {
+				if payload.WindowInventoryComplete == nil || !*payload.WindowInventoryComplete || payload.Windows[0].LimitWindowSeconds != 2592000 || payload.ModelQueryStatus != tc.wantModelStatus {
+					t.Fatalf("persisted Free provider facts = %s", readback.LastSuccess.WindowsJSON)
+				}
+			} else if payload.WindowInventoryComplete != nil || payload.ModelQueryStatus != "" {
+				t.Fatalf("invented absent provider facts: %s", readback.LastSuccess.WindowsJSON)
 			}
 		})
 	}

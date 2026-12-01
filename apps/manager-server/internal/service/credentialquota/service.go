@@ -99,21 +99,24 @@ func (p *codexPlan) UnmarshalJSON(raw []byte) error {
 
 type CoreObservation struct {
 	Binding
-	SourceVersion       string        `json:"sourceVersion"`
-	ProtocolVersion     int           `json:"protocolVersion"`
-	TimestampProvenance string        `json:"timestampProvenance"`
-	ReceivedAtMS        int64         `json:"receivedAtMs"`
-	Protocol            string        `json:"protocol"`
-	QueryStatus         string        `json:"queryStatus"`
-	ErrorCode           string        `json:"errorCode,omitempty"`
-	ObservedAtMS        int64         `json:"observedAtMs"`
-	PlanType            codexPlan     `json:"planType,omitempty"`
-	Windows             []Window      `json:"windows,omitempty"`
-	Credits             *Credits      `json:"credits,omitempty"`
-	ResetCredits        *ResetCredits `json:"resetCredits,omitempty"`
-	Complete            bool          `json:"complete"`
-	AccountProvenance   string        `json:"accountProvenance"`
-	RecoveryEligible    bool          `json:"recoveryEligible"`
+	SourceVersion       string    `json:"sourceVersion"`
+	ProtocolVersion     int       `json:"protocolVersion"`
+	TimestampProvenance string    `json:"timestampProvenance"`
+	ReceivedAtMS        int64     `json:"receivedAtMs"`
+	Protocol            string    `json:"protocol"`
+	QueryStatus         string    `json:"queryStatus"`
+	ErrorCode           string    `json:"errorCode,omitempty"`
+	ObservedAtMS        int64     `json:"observedAtMs"`
+	PlanType            codexPlan `json:"planType,omitempty"`
+	Windows             []Window  `json:"windows,omitempty"`
+	// Inventory is for display; Complete below is the recovery-policy contract.
+	WindowInventoryComplete *bool         `json:"windowInventoryComplete,omitempty"`
+	ModelQueryStatus        string        `json:"modelQueryStatus,omitempty"`
+	Credits                 *Credits      `json:"credits,omitempty"`
+	ResetCredits            *ResetCredits `json:"resetCredits,omitempty"`
+	Complete                bool          `json:"complete"`
+	AccountProvenance       string        `json:"accountProvenance"`
+	RecoveryEligible        bool          `json:"recoveryEligible"`
 }
 type Status struct {
 	Source
@@ -132,6 +135,7 @@ type Job struct {
 	State            string  `json:"state"`
 	DeadlineMS       int64   `json:"deadlineMs"`
 	Query            Query   `json:"query"`
+	RefreshModels    bool    `json:"refreshModels,omitempty"`
 }
 type Service struct {
 	Store     *store.Store
@@ -402,10 +406,16 @@ func (s *Service) InventoryStatuses(ctx context.Context, n *rc.Negotiated) ([]St
 	return out, nil
 }
 func (s *Service) Start(ctx context.Context, q Query) (Job, error) {
-	return s.start(ctx, q, 0)
+	return s.start(ctx, q, 0, false)
 }
 
-func (s *Service) start(ctx context.Context, q Query, requiredFrom int64) (Job, error) {
+// StartWithModels is for an authenticated, selected manual refresh. Intent is
+// separate from the issued Query, which carries identity but no client flag.
+func (s *Service) StartWithModels(ctx context.Context, q Query) (Job, error) {
+	return s.start(ctx, q, 0, true)
+}
+
+func (s *Service) start(ctx context.Context, q Query, requiredFrom int64, refreshModels bool) (Job, error) {
 	started := time.Now()
 	if q.Version < 0 || q.Version >= 9007199254740991 || q.TimeoutMS < 0 || q.TimeoutMS > 60000 {
 		return Job{}, ErrInput
@@ -421,6 +431,7 @@ func (s *Service) start(ctx context.Context, q Query, requiredFrom int64) (Job, 
 	if err != nil || !sameSourceIdentity(source, q) {
 		return Job{}, ErrIdentity
 	}
+	refreshModels = refreshModels && source.Protocol == "codex-oauth-wham" && source.AccountProvenance == "selected_oauth_account"
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := key(q.Binding)
@@ -437,6 +448,9 @@ func (s *Service) start(ctx context.Context, q Query, requiredFrom int64) (Job, 
 		if job.State == "running" {
 			if q.Version != job.RequestedVersion && q.Version != job.Query.Version {
 				return Job{}, store.ErrQuotaConflict
+			}
+			if refreshModels && !job.RefreshModels {
+				return Job{}, ErrBusy
 			}
 			job.Joined = true
 			return job, nil
@@ -479,7 +493,7 @@ func (s *Service) start(ctx context.Context, q Query, requiredFrom int64) (Job, 
 	}
 	requestedVersion := q.Version
 	q.Version = version
-	job := Job{ID: jobID, State: "running", DeadlineMS: deadline.UnixMilli(), Query: q}
+	job := Job{ID: jobID, State: "running", DeadlineMS: deadline.UnixMilli(), Query: q, RefreshModels: refreshModels}
 	job.RequestedVersion = requestedVersion
 	binding, _ := json.Marshal(q.Binding)
 	initial := balance.Observation{QueryID: job.ID, QueryStatus: "running", ObservedAtMS: started.UnixMilli(), DeadlineMS: job.DeadlineMS, Binding: binding, Semantic: "quota_windows"}
@@ -518,16 +532,25 @@ func (s *Service) run(job Job, source Source, id, flight string, started time.Ti
 		SubjectID     string `json:"subjectId"`
 		AuthIndex     string `json:"auth_index"`
 		TimeoutMS     int64  `json:"timeoutMs"`
+		RefreshModels bool   `json:"refreshModels,omitempty"`
 	}{
 		Binding: job.Query.Binding, SourceVersion: source.SourceVersion,
 		SourceID: source.SourceID, SubjectID: source.SubjectID,
 		AuthIndex: source.AuthIndex, TimeoutMS: (budget - reserve).Milliseconds(),
+		RefreshModels: job.RefreshModels,
 	}
 	var result CoreObservation
 	startErr := s.queryStarted(network, job)
 	err := startErr
 	if err == nil {
 		err = s.Identity.CredentialQuotaRequest(network, query, &result)
+		// Older Core strictly rejects the additive field before upstream I/O.
+		// Retry only that decoder rejection with the same bound quota request.
+		if query.RefreshModels && errors.Is(err, rc.ErrInvalidCredentialQuotaQuery) {
+			query.RefreshModels = false
+			result = CoreObservation{}
+			err = s.Identity.CredentialQuotaRequest(network, query, &result)
+		}
 	}
 	ncancel()
 	// The query budget must not cancel the terminal write. A cancelled

@@ -32,6 +32,7 @@ import { getCredentialScopedQuotaState } from '@/utils/quota/credentialScope';
 import { isCodexMainQuotaModelScope, isCodexMainQuotaWindow } from '@/utils/quota/codexQuota';
 import { resolveAuthFilePlanType, resolveAntigravityPlanType } from '@/utils/plans';
 import { applyOpenCodeQuotaObservation } from './opencodeQuotaObservation';
+import type { AccountQuotaDisplayWindow } from './accountQuotaDisplayWindows';
 
 export type AccountQuotaStatus =
   | 'unknown'
@@ -637,6 +638,24 @@ const quotaFromUsedWindows = (
 
 const codexMainQuotaWindows = (quota: CodexQuotaState) =>
   quota.windows.filter(isCodexMainQuotaWindow);
+
+export const applyCodexMainInventoryToQuotaSummary = (
+  summary: AccountQuotaSummary,
+  windows: AccountQuotaDisplayWindow[]
+): AccountQuotaSummary => {
+  const main = windows.filter(isCodexMainQuotaWindow);
+  if (!main.length) return summary;
+  const current = quotaFromRemainingWindows(main, summary.planType);
+  return {
+    ...summary,
+    status: summary.status === 'disabled' ? 'disabled' : current.status,
+    remainingPercent: current.remainingPercent,
+    usedPercent: current.usedPercent,
+    resetLabel: current.resetLabel,
+    resetAtMs: current.resetAtMs,
+    resetAccuracy: current.resetAccuracy,
+  };
+};
 
 const normalizeXaiPlanType = (planType?: string | null): string =>
   planType ? planType.trim().toLowerCase().replace(/[\s\-_]+/g, '') : '';

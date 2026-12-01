@@ -675,6 +675,7 @@ export const mergeAccountQuotaSnapshotWindows = (
   snapshots: AccountQuotaSnapshotWindow[],
   options: {
     provider?: string;
+    codexMainInventoryComplete?: boolean;
     getLabel?: (snapshot: AccountQuotaSnapshotWindow) => string;
   } = {}
 ): AccountQuotaWindowDefinition[] => {
@@ -804,6 +805,13 @@ export const mergeAccountQuotaSnapshotWindows = (
     ...liveMainDefinitions.map((definition) => definition.observedAtMs ?? 0)
   );
   const compatibleSnapshots = canonicalSnapshots.filter((snapshot) => {
+    if (options.codexMainInventoryComplete && isCodexMainQuotaModelScope(snapshotModelScope(snapshot))) {
+      // History can enrich a currently observed slot, but it is not an
+      // inventory. Do not revive absent main windows, even before cycle end.
+      return compatibleDefinitions.some((definition) =>
+        definition.providerWindowId === snapshot.provider_window_id && isCodexMainQuotaModelScope(definition.modelScope)
+      );
+    }
     // A late history response must not revive an expired former main window
     // after a newer API query has established the current window shape.
     if (

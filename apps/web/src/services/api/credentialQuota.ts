@@ -43,6 +43,8 @@ export interface CredentialQuotaWindow {
 }
 export interface QuotaWindows {
   windows: CredentialQuotaWindow[];
+  windowInventoryComplete?: boolean;
+  modelQueryStatus?: string;
   complete: boolean;
   accountProvenance: string;
   recoveryEligible: boolean;

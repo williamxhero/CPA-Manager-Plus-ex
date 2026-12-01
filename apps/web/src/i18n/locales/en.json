@@ -1980,6 +1980,7 @@
     "model_manage_global_rules": "Manage global rules",
     "model_config_unavailable": "Credential configuration failed to load. Models remain visible but cannot be edited yet.",
     "model_load_failed": "The model list could not be loaded. Retry to try again.",
+    "model_provider_not_updated": "Provider models were not updated. Previously known models may be out of date.",
     "model_load_failed_desc": "The credential model endpoint returned an error. Retry when the provider is available again.",
     "model_runtime_list_unsupported": "This server cannot return the credential's runtime model list. Only models inferred from saved exclusion rules are shown.",
     "model_global_rules_loading": "Checking global exclusion rules…",

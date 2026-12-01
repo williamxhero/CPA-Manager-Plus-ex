@@ -10,7 +10,8 @@ import {
 } from '@/features/authFiles/model/credentialStatus';
 import { getHttpStatusCode } from '@/features/authFiles/oauthAliasValidation';
 
-type ModelsError = 'unsupported' | 'failed' | null;
+type ModelsError = 'unsupported' | 'failed' | 'not_updated' | null;
+type ProviderModelRefresh = 'success' | 'not_updated';
 type ModelDefinitionsError = 'unsupported' | 'failed' | null;
 
 const getErrorMessage = (error: unknown): string =>
@@ -36,7 +37,7 @@ export type UseAuthFilesModelsResult = {
   modelsError: ModelsError;
   showModels: (item: AuthFileItem) => Promise<void>;
   refreshModels: (item?: AuthFileItem) => Promise<void>;
-  invalidateModels: (item: AuthFileItem) => void;
+  invalidateModels: (item: AuthFileItem, providerRefresh?: ProviderModelRefresh, reloadOpen?: boolean) => void;
   closeModelsModal: () => void;
 };
 
@@ -80,6 +81,7 @@ export function useAuthFilesModels(
   const modelsCacheRef = useRef<Map<string, AuthFileModelItem[]>>(new Map());
   const modelDefinitionsCacheRef = useRef<Map<string, AuthFileModelItem[]>>(new Map());
   const staleModelsRef = useRef<Set<string>>(new Set());
+  const providerModelsNotUpdatedRef = useRef<Set<string>>(new Set());
   const requestIdRef = useRef(0);
   const currentItemRef = useRef<CurrentModelsTarget | null>(null);
 
@@ -133,7 +135,8 @@ export function useAuthFilesModels(
       setModelsSelectionKey(selectionKey);
       setModelsFileName(item.name);
       setModelsFileType(provider);
-      setModelsError(null);
+      const notUpdated = providerModelsNotUpdatedRef.current.has(cacheKey);
+      setModelsError(notUpdated ? 'not_updated' : null);
       setModelsModalOpen(true);
       setModelsRefreshing(force);
 
@@ -141,7 +144,9 @@ export function useAuthFilesModels(
       const cachedDefinitions = definitionsChannel
         ? modelDefinitionsCacheRef.current.get(definitionsCacheKey)
         : [];
-      const shouldLoadModels = force || staleModelsRef.current.has(cacheKey) || !cachedModels;
+      // An explicit standalone reload can read Core's existing runtime catalog,
+      // but cannot promote it to a successful upstream publication.
+      const shouldLoadModels = force || (!notUpdated && (staleModelsRef.current.has(cacheKey) || !cachedModels));
       const shouldLoadDefinitions = Boolean(definitionsChannel) && (force || !cachedDefinitions);
 
       if (cachedModels) setModelsList(cachedModels);
@@ -174,11 +179,13 @@ export function useAuthFilesModels(
 
       let modelsRequestSucceeded = false;
       if (modelsResult.status === 'fulfilled') {
-        modelsRequestSucceeded = true;
-        modelsCacheRef.current.set(cacheKey, modelsResult.value);
-        staleModelsRef.current.delete(cacheKey);
-        setModelsList(modelsResult.value);
-      } else {
+        if (shouldLoadModels && (!notUpdated || modelsResult.value.length > 0)) {
+          modelsRequestSucceeded = !notUpdated;
+          modelsCacheRef.current.set(cacheKey, modelsResult.value);
+          staleModelsRef.current.delete(cacheKey);
+          setModelsList(modelsResult.value);
+        }
+      } else if (!notUpdated) {
         const errorMessage = getErrorMessage(modelsResult.reason);
         if (isUnsupportedEndpointError(modelsResult.reason)) {
           setModelsError('unsupported');
@@ -246,10 +253,28 @@ export function useAuthFilesModels(
   );
 
   const invalidateModels = useCallback(
-    (item: AuthFileItem) => {
-      staleModelsRef.current.add(getScopedModelsKey(normalizedConnectionKey, item));
+    (item: AuthFileItem, providerRefresh?: ProviderModelRefresh, reloadOpen = true) => {
+      const key = getScopedModelsKey(normalizedConnectionKey, item);
+      staleModelsRef.current.add(key);
+      if (!providerRefresh) return;
+      const target = currentItemRef.current;
+      const isTarget = target && getScopedModelsKey(target.connectionKey, target.item) === key;
+      if (isTarget) requestIdRef.current += 1;
+      if (providerRefresh === 'not_updated') {
+        providerModelsNotUpdatedRef.current.add(key);
+        if (isTarget) {
+          setModelsLoading(false);
+          setModelsRefreshing(false);
+          setModelDefinitionsLoading(false);
+          setModelsError('not_updated');
+        }
+      } else {
+        providerModelsNotUpdatedRef.current.delete(key);
+        // No provider call here. Read the runtime catalog that Core published.
+        if (isTarget && reloadOpen) void loadModels(item, false);
+      }
     },
-    [normalizedConnectionKey]
+    [loadModels, normalizedConnectionKey]
   );
 
   const hasCurrentConnection = modelsConnectionKey === normalizedConnectionKey;

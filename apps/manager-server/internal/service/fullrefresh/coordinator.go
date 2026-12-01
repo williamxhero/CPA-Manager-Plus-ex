@@ -213,6 +213,7 @@ func (s *Service) startKnownSource(ctx context.Context, inv Inventory, source So
 			return Progress{}, ErrUnavailable
 		}
 	}
+	refreshModels := purpose == Manual && source.Request.Kind == Credential && source.credentialProtocol == "codex-oauth-wham"
 rounds:
 	for _, p := range s.rounds {
 		if p.State != "running" || p.Scope != inv.Scope {
@@ -238,6 +239,11 @@ rounds:
 					if e != nil || request.Credential.Version != job.RequestedVersion && request.Credential.Version != job.Query.Version {
 						return Progress{}, ErrInput
 					}
+					if refreshModels && !job.RefreshModels {
+						// This flight already started quota-only. Queue a separate
+						// selected refresh behind it, never replacing its CAS.
+						continue rounds
+					}
 					if (requiredFrom > 0 || canRetireItem(p, item)) && job.State != "running" {
 						if job.State == "complete" && job.Status != nil && job.Status.Attempt != nil && job.Status.Attempt.QueryID == job.ID {
 							s.finishItemLocked(p, item, job.Status.Attempt, job.Status.LastSuccess, job.Status.Stale)
@@ -256,6 +262,7 @@ rounds:
 					// acquisition even if an unrelated job covers the reset.
 					item.resetRequiredFromMS = 0
 				}
+				item.refreshModels = item.refreshModels || refreshModels
 				p.Items[i].Joined = true
 				p.Items[i].ExplicitRefresh = true
 				_ = s.save(ctx, p)
@@ -269,7 +276,7 @@ rounds:
 	if len(s.rounds) >= 128 {
 		return Progress{}, ErrUnavailable
 	}
-	p := &Progress{ID: uuid.NewString(), Purpose: purpose, Scope: inv.Scope, State: "running", StartedAtMS: time.Now().UnixMilli(), ResourceCount: len(source.Targets), Items: []Item{{SourceStatus: source, Outcome: "queued", resetRequiredFromMS: requiredFrom}}}
+	p := &Progress{ID: uuid.NewString(), Purpose: purpose, Scope: inv.Scope, State: "running", StartedAtMS: time.Now().UnixMilli(), ResourceCount: len(source.Targets), Items: []Item{{SourceStatus: source, Outcome: "queued", resetRequiredFromMS: requiredFrom, refreshModels: refreshModels}}}
 	p.QueueDeadlineMS = s.budget.Now().Add(2*time.Minute + 15*time.Second).UnixMilli()
 	if source.WalletProof != nil {
 		for _, member := range inv.Sources {
@@ -661,12 +668,17 @@ func (s *Service) admit(ctx context.Context, item *Item, canStart bool) (bool, e
 		if err != nil {
 			return false, err
 		}
+		if joined && item.refreshModels && !job.RefreshModels {
+			return false, nil // wait for the quota-only singleflight to publish
+		}
 		if !joined {
 			if !canStart {
 				return false, nil
 			}
 			if item.resetRequiredFromMS != 0 {
 				job, err = s.Credential.StartRecheck(ctx, *item.Request.Credential, item.resetRequiredFromMS)
+			} else if item.refreshModels {
+				job, err = s.Credential.StartWithModels(ctx, *item.Request.Credential)
 			} else {
 				job, err = s.Credential.Start(ctx, *item.Request.Credential)
 			}

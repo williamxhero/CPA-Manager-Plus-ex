@@ -35,7 +35,7 @@ interface AccountModelsTabProps {
   fileType: string;
   loading: boolean;
   refreshing: boolean;
-  error: 'unsupported' | 'failed' | null;
+  error: 'unsupported' | 'failed' | 'not_updated' | null;
   models: AuthFileModelItem[];
   modelDefinitions: AuthFileModelItem[];
   modelDefinitionsLoading: boolean;
@@ -359,8 +359,10 @@ export function AccountModelsTab({
   const showLoadFailed = error === 'failed' && projection.rows.length === 0;
   const showPartialFailed = error === 'failed' && projection.rows.length > 0;
   const showPartialUnsupported = error === 'unsupported' && projection.rows.length > 0;
+  const modelsNotUpdated = error === 'not_updated';
   const showEmpty =
     !loading &&
+    !modelsNotUpdated &&
     !showUnsupported &&
     !showLoadFailed &&
     projection.rows.length === 0 &&
@@ -463,6 +465,12 @@ export function AccountModelsTab({
               : 'accounts.model_change_resumes_inheriting_global',
             { count: projection.globalRules.length }
           )}
+        </div>
+      ) : null}
+
+      {modelsNotUpdated ? (
+        <div className={styles.accountModelsWarning} role="status">
+          {t('accounts.model_provider_not_updated')}
         </div>
       ) : null}
 
@@ -573,7 +581,7 @@ export function AccountModelsTab({
           title={t('auth_files.models_unsupported')}
           description={t('auth_files.models_unsupported_desc')}
         />
-      ) : showLoadFailed ? null : showEmpty ? (
+      ) : showLoadFailed || (modelsNotUpdated && projection.rows.length === 0) ? null : showEmpty ? (
         <EmptyState title={t('auth_files.models_empty')} />
       ) : filteredRows.length === 0 ? (
         projection.advancedCredentialRules.length > 0 ||

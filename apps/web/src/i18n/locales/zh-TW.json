@@ -1951,6 +1951,7 @@
     "model_manage_global_rules": "管理全域規則",
     "model_config_unavailable": "憑證設定載入失敗，模型仍可檢視但暫時無法編輯。",
     "model_load_failed": "模型清單載入失敗，請重試。",
+    "model_provider_not_updated": "上游模型未更新，先前已知的模型可能已過時。",
     "model_load_failed_desc": "憑證模型介面回傳錯誤，請在提供商恢復後再試。",
     "model_runtime_list_unsupported": "目前服務端無法回傳此憑證的執行階段模型清單，只顯示由已儲存排除規則推斷出的模型。",
     "model_global_rules_loading": "正在確認全域排除規則…",

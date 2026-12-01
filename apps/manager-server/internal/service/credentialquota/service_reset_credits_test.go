@@ -47,6 +47,29 @@ func codexResetCreditFixture(t *testing.T, reset *ResetCredits) (CoreObservation
 	return observation, source
 }
 
+func TestValidPreservesCodexProviderFactStatuses(t *testing.T) {
+	observation, source := codexResetCreditFixture(t, nil)
+	observation.Complete = false
+	observation.RecoveryEligible = false
+	observation.Windows = observation.Windows[:1]
+	observation.Windows[0].LimitWindowSeconds = 2592000
+	observation.PlanType = "free"
+	doc, err := json.Marshal(observation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := append([]byte(nil), doc[:len(doc)-1]...)
+	wire = append(wire, `,"windowInventoryComplete":true,"modelQueryStatus":"network_error"}`...)
+	var parsed CoreObservation
+	if err := json.Unmarshal(wire, &parsed); err != nil || !valid(parsed, source) {
+		t.Fatalf("valid one-window Free quota was rejected: %v", err)
+	}
+	stored, err := json.Marshal(parsed)
+	if err != nil || !strings.Contains(string(stored), `"windowInventoryComplete":true`) || !strings.Contains(string(stored), `"modelQueryStatus":"network_error"`) {
+		t.Fatalf("provider fact statuses missing from persisted observation: %s (%v)", stored, err)
+	}
+}
+
 func TestValidAcceptsCodexResetCredits(t *testing.T) {
 	applicable := 0
 	observation, source := codexResetCreditFixture(t, &ResetCredits{AvailableCount: 1, ApplicableAvailableCount: &applicable})

@@ -1,7 +1,7 @@
 import { refreshCredentialSource } from '@/services/api/fullRefresh';
 import { credentialQuotaRequest, type CredentialQuotaStatus } from '@/services/api/credentialQuota';
-import { codexPlanBindingKey, hostCodexPlanAuthority, hostCodexPlanReadKey, mergeHostCodexPlan, readHostCodexPlan, resolveCodexDisplayPlan, type HostCodexPlan, type HostCodexPlanRead } from './model/codexDisplayPlan';
-import { formatCredentialCredits } from '@/features/accounts/model/accountQuotaSummary';
+import { codexPlanBindingKey, hostCodexPlanAuthority, hostCodexPlanReadKey, mergeHostCodexPlan, readHostCodexObservation, readHostCodexPlan, resolveCodexDisplayPlan, type HostCodexPlan, type HostCodexPlanRead } from './model/codexDisplayPlan';
+import { applyCodexMainInventoryToQuotaSummary, formatCredentialCredits } from '@/features/accounts/model/accountQuotaSummary';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type {
   KeyboardEvent,
@@ -1738,6 +1738,7 @@ function AccountsPageInner({
   const activeCredentialEvidenceScopeKeyRef = useRef(credentialEvidenceScopeKey);
   const credentialEvidenceScopeEpochRef = useRef(0);
   const hostRefreshScopeAbortRef = useRef<AbortController | null>(null);
+  const hostQuotaRefreshVersionsRef = useRef<Map<string, number>>(new Map());
   if (activeCredentialEvidenceScopeKeyRef.current !== credentialEvidenceScopeKey) {
     activeCredentialEvidenceScopeKeyRef.current = credentialEvidenceScopeKey;
     credentialEvidenceScopeEpochRef.current += 1;
@@ -3624,11 +3625,16 @@ function AccountsPageInner({
     [buildCurrentCredentialEvidenceBoundary, files, setCredentialEvidenceBoundaries]
   );
 
+  const syncRefreshedCodexModels = useCallback((file: AuthFileItem, success: boolean) => {
+    const modelsLoadKey = `${connectionFingerprint ?? ''}\u0000${getAuthFileSelectionKey(file)}`;
+    invalidateModels(file, success ? 'success' : 'not_updated', modelsLoadKeyRef.current === modelsLoadKey);
+  }, [connectionFingerprint, invalidateModels]);
+
   // Adoption is only complete once Core's current quota descriptor for the
   // adopted credential authorizes the host query. The pre-login generation, a
   // cached policy subject or a stale inventory revision never does.
   const refreshHostCredentialQuota = useCallback(
-    async (authIndex: string): Promise<boolean> => {
+    async (authIndex: string, codexFile?: AuthFileItem): Promise<boolean> => {
       const isCurrentScope = () =>
         isMountedRef.current &&
         credentialEvidenceScopeEpochRef.current === credentialEvidenceScopeEpoch;
@@ -3637,7 +3643,8 @@ function AccountsPageInner({
       if (!base || !authIndex) throw new Error('current_credential_source_unavailable');
       const requestedAtMs = Date.now();
       const controller = (hostRefreshScopeAbortRef.current ??= new AbortController());
-      const isCurrent = () => !controller.signal.aborted && isCurrentScope();
+      const requestIsLatest = beginAccountQuotaRequest(hostQuotaRefreshVersionsRef.current, authIndex);
+      const isCurrent = () => !controller.signal.aborted && isCurrentScope() && requestIsLatest();
       const quota = await credentialQuotaRequest<CredentialQuotaStatus>(
         base,
         managementKey,
@@ -3667,11 +3674,20 @@ function AccountsPageInner({
         queryVersion: quota.queryVersion ?? quota.version,
         sourceVersion: quota.sourceVersion,
       }, controller.signal).catch((error: unknown) => {
-        if (isCurrent()) throw error;
-        return undefined;
+        if (!isCurrent()) return undefined;
+        if (codexFile) syncRefreshedCodexModels(codexFile, false);
+        throw error;
       });
       if (!isCurrent() || !completed) return false;
-      const queryId = completed.items.find((item) => item.attempt?.queryStatus === 'success')?.attempt?.queryId;
+      const matchingAttempts = completed.items.filter((item) => {
+        const request = item.request.credential;
+        return item.request.kind === 'credential_quota' &&
+          request?.auth_index === authIndex && request.sourceId === quota.sourceId &&
+          request.subjectId === quota.subjectId && request.sourceVersion === quota.sourceVersion &&
+          item.stale === false && item.attempt?.queryStatus === 'success';
+      });
+      const attempt = matchingAttempts.length === 1 ? matchingAttempts[0].attempt : undefined;
+      const queryId = attempt?.queryId;
       const authority = hostCodexPlanAuthority(quota);
       if (queryId && authority) {
         const key = hostCodexPlanReadKey(credentialEvidenceScopeKey, authIndex);
@@ -3681,9 +3697,26 @@ function AccountsPageInner({
         }
       }
       setCredentialListRevision((value) => value + 1);
+      if (codexFile) {
+        // Only the terminal selected attempt (not an older lastSuccess or a
+        // different source joined by another request) can authorize reload.
+        const latest = queryId && authority
+          ? await credentialQuotaRequest<CredentialQuotaStatus>(
+              base, managementKey, 'GET', `?authIndex=${encodeURIComponent(authIndex)}`, undefined, controller.signal
+            ).catch(() => undefined)
+          : undefined;
+        if (!isCurrent()) return false;
+        if (latest && (latest.auth_index !== authIndex || hostCodexPlanAuthority(latest) !== authority)) return false;
+        const currentAttempt = latest?.attempt;
+        if (currentAttempt && currentAttempt.queryId !== queryId) return true;
+        const observation = latest?.stale === false
+          ? readHostCodexObservation(latest, currentAttempt)
+          : null;
+        syncRefreshedCodexModels(codexFile, observation?.modelQueryStatus === 'success');
+      }
       return true;
     },
-    [credentialEvidenceScopeEpoch, credentialEvidenceScopeKey, featureAvailability.managerServiceBase, managementKey]
+    [credentialEvidenceScopeEpoch, credentialEvidenceScopeKey, featureAvailability.managerServiceBase, managementKey, syncRefreshedCodexModels]
   );
 
   // Core-direct (lightweight) connections have no host quota descriptor; the
@@ -3787,13 +3820,15 @@ function AccountsPageInner({
       if (backendCredentialQuota) {
         const { authIndex } = resolveCredentialIdentity(confirmedFile);
         if (authIndex) {
-          void refreshHostCredentialQuota(String(authIndex)).catch(reportQuotaFailure);
+          void refreshHostCredentialQuota(String(authIndex), confirmedFile).catch(reportQuotaFailure);
         } else {
           // The adopted credential lost its auth index: the host query has no
           // subject, so say so instead of silently skipping the follow-up.
           reportQuotaFailure(new Error('current_credential_source_unavailable'));
         }
       } else {
+        // Core-direct quota does not carry a model publication status.
+        syncRefreshedCodexModels(confirmedFile, false);
         void refreshCoreDirectCredentialQuota(confirmedFile).catch(reportQuotaFailure);
       }
     },
@@ -3807,6 +3842,7 @@ function AccountsPageInner({
       refreshCoreDirectCredentialQuota,
       refreshHostCredentialQuota,
       showNotification,
+      syncRefreshedCodexModels,
       t,
     ]
   );
@@ -4522,6 +4558,15 @@ function AccountsPageInner({
     return resolveCodexDisplayPlan(file, evidence, readAuthFileCredentialRefreshAtMs(file, false) ?? 0, boundaryAtMs);
   }, [currentResourceBinding, credentialEvidenceScopeEpoch, getActiveCodexQuota, credentialListRead.codexPlans, hostCredentialQuotaExpected, verifiedHostPlanEpoch]);
 
+  const currentCodexMainInventory = useCallback((row: AccountRow | null | undefined) => {
+    if (!hostCredentialQuotaExpected || row?.provider !== CODEX_CONFIG.type || !row.authIndex ||
+        verifiedHostPlanEpoch !== credentialEvidenceScopeEpoch) return undefined;
+    const authIndex = String(row.authIndex);
+    const inventory = credentialListRead.codexMainInventory.get(authIndex);
+    const binding = inventory && currentResourceBinding(authIndex).binding;
+    return binding && codexPlanBindingKey(binding) === inventory.binding ? inventory : undefined;
+  }, [credentialEvidenceScopeEpoch, credentialListRead.codexMainInventory, currentResourceBinding, hostCredentialQuotaExpected, verifiedHostPlanEpoch]);
+
   const rows = useMemo(
     () =>
       buildAccountRows(
@@ -4533,10 +4578,16 @@ function AccountsPageInner({
         credentialEvidenceBoundariesBySelectionKey,
         credentialStatusBoundaries,
         resolveDisplayPlan
-      ),
+      ).map((row) => {
+        if (!currentCodexMainInventory(row)) return row;
+        const windows = credentialListWindows.get(String(row.authIndex)) ?? [];
+        return { ...row, quota: applyCodexMainInventoryToQuotaSummary(row.quota, windows) };
+      }),
     [
       accountQuotaOverrides,
       accountRowQuotaStores,
+      credentialListWindows,
+      currentCodexMainInventory,
       files,
       credentialEvidenceBoundariesBySelectionKey,
       credentialStatusBoundaries,
@@ -5323,6 +5374,7 @@ function AccountsPageInner({
             ...current,
             codexPlans: plans,
             windows: new Map(current.windows),
+            codexMainInventory: new Map<string, { binding: string; queryId: string }>(),
             resetCredits: new Map(current.resetCredits),
           };
           for (const target of targets) {
@@ -5343,6 +5395,17 @@ function AccountsPageInner({
               observation?.observedAtMs
             );
             if (windows.length > 0) next.windows.set(target.authIndex, windows);
+            if (source === 'codex' && quota.stale === false && observation &&
+                quota.attempt?.queryStatus === 'success' && quota.attempt.queryId === observation.queryId) {
+              const facts = readHostCodexObservation(quota, observation);
+              const binding = codexPlanBindingKey(quota);
+              if (binding && facts?.windowInventoryComplete === true &&
+                  Array.isArray(facts.windows) && facts.windows.some((window) =>
+                    !window.model && (window.name === 'primary' || window.name === 'secondary')
+                  ) && windows.length === facts.windows.length) {
+                next.codexMainInventory.set(target.authIndex, { binding, queryId: observation.queryId });
+              }
+            }
             const resetCredits =
               source === 'codex'
                 ? credentialQuotaResetCredits(observation?.windowsJson, observation?.observedAtMs)
@@ -5376,6 +5439,7 @@ function AccountsPageInner({
     featureAvailability.managerServiceBase,
     managementKey,
   ]);
+  const selectedCodexMainInventory = currentCodexMainInventory(selectedRow);
   const buildQuotaDisplayWindows = useCallback(
     (row: AccountRow): AccountQuotaDisplayWindow[] => {
       const local = buildAccountQuotaDisplayWindows(row, {
@@ -5395,7 +5459,7 @@ function AccountsPageInner({
         const credential = credentialListWindows.get(String(row.authIndex)) ?? [];
         if (credential.length > 0) {
           if (row.provider === ANTIGRAVITY_CONFIG.type) return credential;
-          return mergeCredentialQuotaListWindows(local, credential);
+          return mergeCredentialQuotaListWindows(local, credential, Boolean(currentCodexMainInventory(row)));
         }
         // Host buffer not in yet: paint healthy local remaining so bars are not
         // blank, but never paint stale local exhaustion ahead of lastSuccess
@@ -5412,6 +5476,7 @@ function AccountsPageInner({
     [
       baseQuotaStores,
       credentialListWindows,
+      currentCodexMainInventory,
       getDisplayCodexQuota,
       hostCredentialQuotaExpected,
       t,
@@ -5458,13 +5523,14 @@ function AccountsPageInner({
           quotaSnapshotWindowsByRowKey.get(rowKey) ?? [],
           {
             provider,
+            codexMainInventoryComplete: Boolean(provider && selectedCodexMainInventory),
             getLabel: (snapshot) => resolveAccountQuotaSnapshotLabel(snapshot, provider, t),
           }
         )
       );
     });
     return result;
-  }, [quotaSnapshotWindowsByRowKey, quotaWindowDefinitionsByRowKey, selectedRow, t]);
+  }, [quotaSnapshotWindowsByRowKey, quotaWindowDefinitionsByRowKey, selectedCodexMainInventory, selectedRow, t]);
   const accountWindowUsageTargets = useMemo(() => {
     if (!selectedRow) return [];
     const windowsByRowKey = new Map<string, AccountQuotaWindowDefinition[]>();
@@ -5512,6 +5578,7 @@ function AccountsPageInner({
         selectedRowKey: selectedRow?.selectionKey ?? selectedRowKey,
         selectedRowIdentitySignature,
         selectedHeaderSnapshotRevision,
+        selectedCodexInventoryQueryId: selectedCodexMainInventory?.queryId,
         historyRevision: accountHistoryRefreshRevision,
         historyAutoRevision: accountHistoryAutoRefreshRevision,
         quotaRevision: accountQuotaRefreshRevision,
@@ -5524,6 +5591,7 @@ function AccountsPageInner({
       featureAvailability.requestMonitoringAvailable,
       managerConnectionFingerprint,
       selectedRow,
+      selectedCodexMainInventory,
       selectedHeaderSnapshotRevision,
       selectedRowIdentitySignature,
       selectedRowKey,
@@ -6536,7 +6604,7 @@ function AccountsPageInner({
     try {
       const localDefinitions = quotaWindowDefinitionsByRowKey.get(selectedRow.selectionKey) ?? [];
       let writeEntries: AccountQuotaSnapshotWriteEntry[] = [];
-      if (selectedRow.provider === CODEX_CONFIG.type) {
+      if (selectedRow.provider === CODEX_CONFIG.type && !selectedCodexMainInventory) {
         const activeQuota = getActiveCodexQuota(selectedRow.raw);
         const apiObservation = getQuotaSnapshotObservation(selectedRow);
         if (apiObservation) {
@@ -6573,7 +6641,7 @@ function AccountsPageInner({
             )
           );
         }
-      } else {
+      } else if (selectedRow.provider !== CODEX_CONFIG.type) {
         writeEntries = buildAccountQuotaSnapshotWriteEntries(
           [selectedRow],
           new Map([[selectedRow.selectionKey, localDefinitions]]),
@@ -6617,7 +6685,10 @@ function AccountsPageInner({
             const mergedDefinitions = mergeAccountQuotaSnapshotWindows(
               localDefinitions,
               snapshotWindows,
-              { provider: selectedRow.provider }
+              {
+                provider: selectedRow.provider,
+                codexMainInventoryComplete: Boolean(selectedCodexMainInventory),
+              }
             );
             entries = buildAccountWindowUsageTargetEntries(
               [selectedRow],
@@ -6681,6 +6752,7 @@ function AccountsPageInner({
     getCodexHeaderQuotaSnapshotObservation,
     getEffectiveCodexHeaderSnapshot,
     getQuotaSnapshotObservation,
+    selectedCodexMainInventory,
     headerSnapshotGeneratedAtMs,
     managementKey,
     managerStorageAvailable,
@@ -7120,7 +7192,9 @@ function AccountsPageInner({
         if (!row.authIndex || !featureAvailability.managerServiceBase)
           return { status: 'error', error: 'current_credential_source_unavailable' };
         const refreshViaCommonChannel = async (): Promise<AccountQuotaRefreshOutcome> => {
-          const refreshed = await refreshHostCredentialQuota(String(row.authIndex));
+          const refreshed = await refreshHostCredentialQuota(
+            String(row.authIndex), row.provider === CODEX_CONFIG.type ? row.raw : undefined
+          );
           return { status: refreshed ? 'success' : 'ignored' };
         };
         try {
@@ -7480,6 +7554,11 @@ function AccountsPageInner({
         oauthEditorConnectionFingerprintRef.current === connectionFingerprint;
 
       try {
+        if (!backendCredentialQuota && row.provider === CODEX_CONFIG.type && isCurrentContext()) {
+          // Lightweight quota cannot publish an authenticated upstream model
+          // result. Fence any model read started before this explicit refresh.
+          syncRefreshedCodexModels(row.raw, false);
+        }
         const result = await refreshQuotaForRow(row, mode);
         if (
           !isCurrentContext() || result.status === 'ignored' ||
@@ -7521,7 +7600,7 @@ function AccountsPageInner({
         }
       }
     },
-    [accountDisplayMode, backendCredentialQuota, connectionFingerprint, credentialEvidenceScopeEpoch, refreshQuotaForRow, showNotification, t]
+    [accountDisplayMode, backendCredentialQuota, connectionFingerprint, credentialEvidenceScopeEpoch, refreshQuotaForRow, showNotification, syncRefreshedCodexModels, t]
   );
 
   const isManualQuotaRefreshing = (row: AccountRow): boolean =>

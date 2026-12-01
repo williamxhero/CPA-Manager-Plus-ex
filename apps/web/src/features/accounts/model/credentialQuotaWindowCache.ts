@@ -18,6 +18,9 @@ export interface ListWindowUsageRead {
 
 export interface CredentialQuotaReadCache {
   windows: Map<string, AccountQuotaDisplayWindow[]>;
+  // Retirement authority is never taken from local storage. Get a current
+  // authenticated status before suppressing any local window.
+  codexMainInventory: Map<string, { binding: string; queryId: string }>;
   resetCredits: Map<string, CredentialQuotaResetCreditsEvidence>;
   resetCreditInvalidations: Map<string, number>;
   codexPlans: Map<string, HostCodexPlan>;
@@ -172,6 +175,7 @@ export const loadCredentialQuotaWindowCache = (
 export const loadCredentialQuotaReadCache = (scopeKey: string): CredentialQuotaReadCache => {
   const result: CredentialQuotaReadCache = {
     windows: loadCredentialQuotaWindowCache(scopeKey),
+    codexMainInventory: new Map(),
     resetCredits: new Map(),
     resetCreditInvalidations: new Map(),
     codexPlans: new Map(),

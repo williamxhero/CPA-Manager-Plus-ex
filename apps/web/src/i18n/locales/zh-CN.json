@@ -1978,6 +1978,7 @@
     "model_manage_global_rules": "管理全局规则",
     "model_config_unavailable": "凭证配置加载失败，模型仍可查看但暂时无法编辑。",
     "model_load_failed": "模型列表加载失败，请重试。",
+    "model_provider_not_updated": "上游模型未更新，先前已知的模型可能已过时。",
     "model_load_failed_desc": "凭证模型接口返回错误，待提供商恢复后再试。",
     "model_runtime_list_unsupported": "当前服务端无法返回该凭证的运行时模型列表，仅展示由已保存排除规则推断出的模型。",
     "model_global_rules_loading": "正在确认全局排除规则…",

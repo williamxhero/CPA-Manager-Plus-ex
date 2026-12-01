@@ -73,6 +73,9 @@ func validQuotaSourceHeaders(snapshot Snapshot, raw []json.RawMessage) bool {
 	return true
 }
 
+// ErrInvalidCredentialQuotaQuery is Core's pre-execution decoder rejection.
+var ErrInvalidCredentialQuotaQuery = errors.New("invalid quota query")
+
 // CredentialQuotaRequest contacts only two explicit v8 operations on the saved
 // Core connection. It cannot choose provider destinations or export credentials.
 func (s *Service) CredentialQuotaRequest(ctx context.Context, query any, out any) error {
@@ -117,7 +120,13 @@ func (s *Service) CredentialQuotaRequest(ctx context.Context, query any, out any
 	if err != nil || current.CPAConnection != conn || current.UpdatedAtMS != cfg.UpdatedAtMS {
 		return errors.New("quota connection changed")
 	}
-	if res.StatusCode != 200 || json.Unmarshal(b, out) != nil {
+	if query != nil && res.StatusCode == http.StatusBadRequest {
+		var problem map[string]string
+		if json.Unmarshal(b, &problem) == nil && len(problem) == 1 && problem["error"] == "invalid_query" {
+			return ErrInvalidCredentialQuotaQuery
+		}
+	}
+	if res.StatusCode != http.StatusOK || json.Unmarshal(b, out) != nil {
 		return errors.New("quota core unavailable")
 	}
 	return nil
