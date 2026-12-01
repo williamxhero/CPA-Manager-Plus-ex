@@ -40,7 +40,7 @@ const create = () =>
   oauthApi.submitPluginCredential(
     'cpa-credential-qwen',
     '/v0/management/plugins/cpa-credential-qwen/credentials',
-    { api_key: key, base_url: baseURL, name: 'Synthetic alias' },
+    { api_key: key, base_url: baseURL, name: 'Synthetic alias', product: 'token-plan' },
     scope
   );
 
@@ -49,6 +49,60 @@ beforeEach(() => {
 });
 
 describe('plan credential runtime activation', () => {
+  it('rejects an unknown Qwen product before writing any credential file', async () => {
+    await expect(
+      oauthApi.submitPluginCredential(
+        'cpa-credential-qwen',
+        '/v0/management/plugins/cpa-credential-qwen/credentials',
+        { api_key: key, base_url: baseURL, product: 'free-plan' },
+        scope
+      )
+    ).rejects.toThrow('Select Token Plan or Coding Plan');
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(mocks.patch).not.toHaveBeenCalled();
+    expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Qwen product on the created credential record', async () => {
+    mocks.get
+      .mockResolvedValueOnce({ files: [] })
+      .mockResolvedValue({ files: [runtime], models: [{ id: 'synthetic-model' }] });
+    mocks.getRaw
+      .mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
+      .mockResolvedValue({
+        data: new Blob([
+          JSON.stringify({
+            type: 'qwen',
+            id,
+            api_key: key,
+            base_url: baseURL,
+            label: 'Synthetic alias',
+            disabled: false,
+            product: 'coding-plan',
+          }),
+        ]),
+      });
+    mocks.post.mockResolvedValue({ status: 'ok', ok: true, id, label: 'Synthetic alias' });
+    mocks.patch.mockResolvedValue({ status: 'ok' });
+
+    await expect(
+      oauthApi.submitPluginCredential(
+        'cpa-credential-qwen',
+        '/v0/management/plugins/cpa-credential-qwen/credentials',
+        { api_key: key, base_url: baseURL, name: 'Synthetic alias', product: 'coding-plan' },
+        scope
+      )
+    ).resolves.toMatchObject({ ok: true, id });
+
+    expect(mocks.post).toHaveBeenCalledWith(
+      `/auth-files?name=${name}`,
+      expect.objectContaining({ type: 'qwen', product: 'coding-plan' }),
+      expect.objectContaining({
+        headers: expect.objectContaining({ 'X-CPAMP-Auth-File-Create-Only': 'true' }),
+      })
+    );
+  });
+
   it('does not expose malformed credential source text in errors', async () => {
     mocks.getRaw.mockResolvedValue({ data: new Blob(['synthetic-key-sensitive']) });
     await expect(
@@ -70,6 +124,7 @@ describe('plan credential runtime activation', () => {
             base_url: baseURL,
             label: 'Synthetic alias',
             disabled: false,
+            product: 'token-plan',
           }),
         ]),
       });
@@ -439,6 +494,7 @@ describe('plan credential runtime activation', () => {
       base_url: baseURL,
       label: 'Synthetic alias',
       disabled: false,
+      product: 'token-plan',
     };
     mocks.get
       .mockResolvedValueOnce({ files: [] })
@@ -463,6 +519,7 @@ describe('plan credential runtime activation', () => {
       base_url: baseURL,
       label: 'Synthetic alias',
       disabled: false,
+      product: 'token-plan',
     };
     mocks.get.mockResolvedValueOnce({ files: [] }).mockResolvedValue({ files: [] });
     mocks.getRaw
@@ -486,6 +543,7 @@ describe('plan credential runtime activation', () => {
       base_url: baseURL,
       label: 'Synthetic alias',
       disabled: false,
+      product: 'token-plan',
     });
     mocks.get
       .mockResolvedValueOnce({ files: [] })
@@ -526,6 +584,7 @@ describe('plan credential runtime activation', () => {
             base_url: baseURL,
             label: 'Synthetic alias',
             disabled: false,
+            product: 'token-plan',
           }),
         ]),
       });
@@ -535,7 +594,13 @@ describe('plan credential runtime activation', () => {
     await expect(create()).resolves.toMatchObject({ ok: true, id, label: 'Synthetic alias' });
     expect(mocks.post).toHaveBeenCalledWith(
       `/auth-files?name=${name}`,
-      expect.objectContaining({ type: 'qwen', api_key: key, base_url: baseURL, disabled: false }),
+      expect.objectContaining({
+        type: 'qwen',
+        api_key: key,
+        base_url: baseURL,
+        disabled: false,
+        product: 'token-plan',
+      }),
       expect.objectContaining({
         headers: expect.objectContaining({ 'X-CPAMP-Auth-File-Create-Only': 'true' }),
       })

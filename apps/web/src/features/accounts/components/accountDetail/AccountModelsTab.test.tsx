@@ -212,6 +212,29 @@ describe('AccountModelsTab', () => {
     expect(findLoadingSpinners(renderer)).toHaveLength(1);
   });
 
+  it('surfaces an absent explicit refresh endpoint without replacing the published catalog', () => {
+    const { renderer } = renderTab({
+      error: 'refresh_unsupported',
+      models: [{ id: 'qwen3-coder-plus' }],
+    });
+
+    const alerts = renderer.root.findAllByProps({ role: 'alert' }).map(readText).join('\n');
+    const region = readText(renderer.root.findByProps({ role: 'region' }));
+
+    expect(alerts).toContain('accounts.model_refresh_unsupported');
+    expect(region).toContain('qwen3-coder-plus');
+  });
+
+  it('renders no empty catalog state when the explicit refresh endpoint is absent', () => {
+    const { renderer } = renderTab({ error: 'refresh_unsupported' });
+
+    const region = readText(renderer.root.findByProps({ role: 'region' }));
+
+    expect(region).toContain('accounts.model_refresh_unsupported');
+    expect(region).not.toContain('auth_files.models_empty');
+    expect(region).not.toContain('accounts.model_filter_empty');
+  });
+
   it('uses the credential detail models label for its region', () => {
     const { renderer } = renderTab();
 

@@ -16,11 +16,25 @@ export const PLAN_CREDENTIAL_DEFAULT_URLS: Readonly<Record<string, string>> = {
   qwen: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
   'opencode-go': 'https://opencode.ai/zen/go/v1',
 };
+
+/**
+ * The two official Qwen plans a credential can belong to. Enrollment states one
+ * explicitly instead of letting Core or the plugin infer it from the base URL.
+ */
+export const QWEN_PRODUCTS = ['token-plan', 'coding-plan'] as const;
+export type QwenProduct = (typeof QWEN_PRODUCTS)[number];
+export const isQwenProduct = (value: unknown): value is QwenProduct =>
+  typeof value === 'string' && (QWEN_PRODUCTS as readonly string[]).includes(value);
 const pluginProviders: Readonly<Record<string, string>> = {
   'cpa-credential-qwen': 'qwen',
   'cpa-credential-opencode': 'opencode-go',
 };
-type PlanFields = AuthFileFieldsPatch & { api_key?: string; label?: string; disabled?: boolean };
+type PlanFields = AuthFileFieldsPatch & {
+  api_key?: string;
+  label?: string;
+  disabled?: boolean;
+  product?: string;
+};
 const normalizeURL = (value: string) => value.trim().replace(/\/+$/, '');
 const requestConfig = (
   scope: ApiClientRequestScope | undefined,
@@ -309,6 +323,11 @@ export const planCredentialsApi = {
   ) => {
     const provider = pluginProviders[pluginId];
     if (!provider) throw new Error('Unsupported plan credential provider');
+    // Product is required for Qwen: the credential record states which official
+    // plan it buys, and no other provider carries the field.
+    const product = provider === 'qwen' ? fields.product?.trim() : undefined;
+    if (provider === 'qwen' && !isQwenProduct(product))
+      throw new Error('Select Token Plan or Coding Plan');
     const key = fields.api_key?.trim() || '';
     const baseURL = normalizeURL(fields.base_url?.trim() || PLAN_CREDENTIAL_DEFAULT_URLS[provider]);
     if (!key || /[\r\n\0]/.test(key))
@@ -332,7 +351,15 @@ export const planCredentialsApi = {
     )
       .split(key)
       .join('[redacted]');
-    const record = { type: provider, id, api_key: key, base_url: baseURL, label, disabled: false };
+    const record = {
+      type: provider,
+      id,
+      api_key: key,
+      base_url: baseURL,
+      ...(product ? { product } : {}),
+      label,
+      disabled: false,
+    };
     const inventory = await authFilesApi.list(scope);
     for (const file of inventory.files) {
       if (file.name === name)

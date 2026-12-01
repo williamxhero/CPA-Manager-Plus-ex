@@ -10,9 +10,16 @@ import {
 } from '@/features/authFiles/model/credentialStatus';
 import { getHttpStatusCode } from '@/features/authFiles/oauthAliasValidation';
 
-type ModelsError = 'unsupported' | 'failed' | 'not_updated' | null;
+export type ModelsError = 'unsupported' | 'failed' | 'not_updated' | 'refresh_unsupported' | null;
 type ProviderModelRefresh = 'success' | 'not_updated';
 type ModelDefinitionsError = 'unsupported' | 'failed' | null;
+
+/**
+ * Providers whose Core publishes the runtime catalog only when the panel asks for
+ * an explicit refresh (POST `/auth-files/models`). Reads stay GET everywhere; a
+ * provider listed here swaps only the explicit refresh call, never the open/autoload read.
+ */
+export const EXPLICIT_CATALOG_REFRESH_PROVIDERS: ReadonlySet<string> = new Set(['qwen']);
 
 const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message.trim() : '';
@@ -37,7 +44,11 @@ export type UseAuthFilesModelsResult = {
   modelsError: ModelsError;
   showModels: (item: AuthFileItem) => Promise<void>;
   refreshModels: (item?: AuthFileItem) => Promise<void>;
-  invalidateModels: (item: AuthFileItem, providerRefresh?: ProviderModelRefresh, reloadOpen?: boolean) => void;
+  invalidateModels: (
+    item: AuthFileItem,
+    providerRefresh?: ProviderModelRefresh,
+    reloadOpen?: boolean
+  ) => void;
   closeModelsModal: () => void;
 };
 
@@ -124,6 +135,9 @@ export function useAuthFilesModels(
       const patchTarget = getAuthFilePatchTarget(item);
       const selector = String(patchTarget.runtimeId ?? '').trim() || item.name;
       const provider = normalizeProviderKey(String(item.type ?? item.provider ?? ''));
+      // Explicit refresh may have to publish the catalog first: those providers
+      // answer only on POST, while the ordinary open/autoload read stays GET.
+      const publishesCatalogOnRefresh = force && EXPLICIT_CATALOG_REFRESH_PROVIDERS.has(provider);
       // CPA runtime identifies Gemini OAuth credentials as `gemini-cli`, while
       // the static model-definition endpoint exposes that catalog as `gemini`.
       const definitionsChannel = provider === 'gemini-cli' ? 'gemini' : provider;
@@ -146,7 +160,8 @@ export function useAuthFilesModels(
         : [];
       // An explicit standalone reload can read Core's existing runtime catalog,
       // but cannot promote it to a successful upstream publication.
-      const shouldLoadModels = force || (!notUpdated && (staleModelsRef.current.has(cacheKey) || !cachedModels));
+      const shouldLoadModels =
+        force || (!notUpdated && (staleModelsRef.current.has(cacheKey) || !cachedModels));
       const shouldLoadDefinitions = Boolean(definitionsChannel) && (force || !cachedDefinitions);
 
       if (cachedModels) setModelsList(cachedModels);
@@ -159,9 +174,13 @@ export function useAuthFilesModels(
       setModelDefinitionsError(null);
 
       const modelsPromise = shouldLoadModels
-        ? requestScope
-          ? authFilesApi.getModelsForAuthFile(selector, requestScope)
-          : authFilesApi.getModelsForAuthFile(selector)
+        ? publishesCatalogOnRefresh
+          ? requestScope
+            ? authFilesApi.refreshModelsForAuthFile(selector, requestScope)
+            : authFilesApi.refreshModelsForAuthFile(selector)
+          : requestScope
+            ? authFilesApi.getModelsForAuthFile(selector, requestScope)
+            : authFilesApi.getModelsForAuthFile(selector)
         : Promise.resolve(cachedModels ?? []);
       const definitionsPromise = shouldLoadDefinitions
         ? requestScope
@@ -188,7 +207,9 @@ export function useAuthFilesModels(
       } else if (!notUpdated) {
         const errorMessage = getErrorMessage(modelsResult.reason);
         if (isUnsupportedEndpointError(modelsResult.reason)) {
-          setModelsError('unsupported');
+          // An absent refresh endpoint is its own state: no fallback read and no
+          // success toast, because neither would prove Core published a catalog.
+          setModelsError(publishesCatalogOnRefresh ? 'refresh_unsupported' : 'unsupported');
         } else {
           setModelsError('failed');
           showNotification(

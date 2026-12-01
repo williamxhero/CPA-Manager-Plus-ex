@@ -35,7 +35,7 @@ interface AccountModelsTabProps {
   fileType: string;
   loading: boolean;
   refreshing: boolean;
-  error: 'unsupported' | 'failed' | 'not_updated' | null;
+  error: 'unsupported' | 'failed' | 'not_updated' | 'refresh_unsupported' | null;
   models: AuthFileModelItem[];
   modelDefinitions: AuthFileModelItem[];
   modelDefinitionsLoading: boolean;
@@ -202,9 +202,7 @@ export function AccountModelsTab({
           ? model.ruleModelId.trim().toLowerCase()
           : model.id.trim().toLowerCase();
       return (
-        aliasesByModelId.get(lookupKey) ??
-        aliasesByModelId.get(model.id.trim().toLowerCase()) ??
-        []
+        aliasesByModelId.get(lookupKey) ?? aliasesByModelId.get(model.id.trim().toLowerCase()) ?? []
       );
     },
     [aliasesByModelId]
@@ -237,8 +235,7 @@ export function AccountModelsTab({
     (rule) => !rule.includes('*')
   ).length;
   const disabledCount =
-    projection.rows.filter((model) => isKnownDisabledScope(model.scope)).length +
-    excludedRuleCount;
+    projection.rows.filter((model) => isKnownDisabledScope(model.scope)).length + excludedRuleCount;
   const filterItems = useMemo(
     () => [
       { id: 'all' as const, label: t('accounts.model_filter_all') },
@@ -345,9 +342,7 @@ export function AccountModelsTab({
         disabled={editingDisabled || !model.ruleModelIdResolved}
         onClick={() => updateExactRule(model, true)}
         title={
-          !model.ruleModelIdResolved
-            ? t('accounts.model_rule_mapping_unavailable')
-            : undefined
+          !model.ruleModelIdResolved ? t('accounts.model_rule_mapping_unavailable') : undefined
         }
       >
         {t('accounts.model_disable_for_credential')}
@@ -360,9 +355,11 @@ export function AccountModelsTab({
   const showPartialFailed = error === 'failed' && projection.rows.length > 0;
   const showPartialUnsupported = error === 'unsupported' && projection.rows.length > 0;
   const modelsNotUpdated = error === 'not_updated';
+  const modelsRefreshUnsupported = error === 'refresh_unsupported';
   const showEmpty =
     !loading &&
     !modelsNotUpdated &&
+    !modelsRefreshUnsupported &&
     !showUnsupported &&
     !showLoadFailed &&
     projection.rows.length === 0 &&
@@ -474,6 +471,15 @@ export function AccountModelsTab({
         </div>
       ) : null}
 
+      {modelsRefreshUnsupported ? (
+        <div className={styles.accountModelsWarning} role="alert">
+          <span>{t('accounts.model_refresh_unsupported')}</span>
+          <Button variant="secondary" size="xs" onClick={onRefresh}>
+            {t('common.retry')}
+          </Button>
+        </div>
+      ) : null}
+
       {showLoadFailed || showPartialFailed ? (
         <div className={styles.accountModelsWarning} role="alert">
           <span>{t('accounts.model_load_failed')}</span>
@@ -581,7 +587,9 @@ export function AccountModelsTab({
           title={t('auth_files.models_unsupported')}
           description={t('auth_files.models_unsupported_desc')}
         />
-      ) : showLoadFailed || (modelsNotUpdated && projection.rows.length === 0) ? null : showEmpty ? (
+      ) : showLoadFailed ||
+        ((modelsNotUpdated || modelsRefreshUnsupported) &&
+          projection.rows.length === 0) ? null : showEmpty ? (
         <EmptyState title={t('auth_files.models_empty')} />
       ) : filteredRows.length === 0 ? (
         projection.advancedCredentialRules.length > 0 ||

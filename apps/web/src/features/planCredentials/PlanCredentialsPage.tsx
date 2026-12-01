@@ -4,7 +4,9 @@ import { Card } from '@/components/ui/Card';
 import { PluginCredentialForm } from '@/features/oauth/PluginCredentialForm';
 import {
   getPluginCredentialFormFallback,
+  isPlanCredentialFieldSet,
   readPluginCredentialForm,
+  withPlanCredentialProduct,
   type PluginCredentialFormDefinition,
 } from '@/features/oauth/pluginCredentialMetadata';
 import { resolvePluginOAuthProviderId } from '@/features/oauth/oauthProviderHelpers';
@@ -85,14 +87,17 @@ export function PlanCredentialsPage() {
               );
               const metadata = readPluginCredentialForm(module.plugin.id, start.metadata);
               if (metadata) {
-                const names = metadata.fields.map((field) => field.name);
+                // Older hosts advertise only the three legacy fields; the Manager
+                // owns the Qwen product field, so it is restored either way.
                 if (
-                  names.length !== 3 ||
-                  !['base_url', 'api_key', 'name'].every((name) => names.includes(name))
+                  !isPlanCredentialFieldSet(
+                    module.plugin.id,
+                    metadata.fields.map((field) => field.name)
+                  )
                 ) {
                   throw new Error('Invalid plan credential form fields');
                 }
-                definition = metadata;
+                definition = withPlanCredentialProduct(module.plugin.id, metadata);
               }
             } catch {
               // Older hosts strip metadata or reject the probe; POST still reports real errors.

@@ -1,12 +1,20 @@
 import { getPluginCredentialSubmitPath } from '@/services/api/oauth';
+import { QWEN_PRODUCTS, type QwenProduct } from '@/services/api/planCredentials';
 import { isRecord } from '@/utils/helpers';
+
+export interface PluginCredentialFieldOption {
+  value: string;
+  label: string;
+}
 
 export interface PluginCredentialField {
   name: string;
   label: string;
   placeholder?: string;
-  type: 'text' | 'password';
+  type: 'text' | 'password' | 'select';
   required: boolean;
+  options?: PluginCredentialFieldOption[];
+  defaultValue?: string;
 }
 
 export interface PluginCredentialFormDefinition {
@@ -65,7 +73,7 @@ export const getPluginCredentialFormFallback = (
     'cpa-credential-opencode': 'https://opencode.ai/zen/go/v1',
   };
   if (!Object.prototype.hasOwnProperty.call(baseURLs, pluginId)) return undefined;
-  return {
+  return withPlanCredentialProduct(pluginId, {
     submitPath: `/v0/management/plugins/${pluginId}/credentials`,
     submitLabel: '添加凭证',
     fields: [
@@ -85,5 +93,54 @@ export const getPluginCredentialFormFallback = (
         required: false,
       },
     ],
-  };
+  });
+};
+
+export const QWEN_PRODUCT_PLUGIN_ID = 'cpa-credential-qwen';
+
+const QWEN_PRODUCT_LABELS: Readonly<Record<QwenProduct, string>> = {
+  'token-plan': 'Token Plan',
+  'coding-plan': 'Coding Plan',
+};
+
+/** Qwen enrollment states which official plan the credential belongs to. */
+export const QWEN_PRODUCT_FIELD: PluginCredentialField = {
+  name: 'product',
+  label: 'Product',
+  type: 'select',
+  required: true,
+  defaultValue: 'token-plan',
+  options: QWEN_PRODUCTS.map((value) => ({ value, label: QWEN_PRODUCT_LABELS[value] })),
+};
+
+/**
+ * Qwen always carries the product field, even when an older host advertises only
+ * base_url/api_key/name. The Manager owns this field, so the canonical form
+ * replaces any host-provided variant instead of obeying it.
+ */
+export const withPlanCredentialProduct = (
+  pluginId: string,
+  definition: PluginCredentialFormDefinition
+): PluginCredentialFormDefinition =>
+  pluginId !== QWEN_PRODUCT_PLUGIN_ID
+    ? definition
+    : {
+        ...definition,
+        fields: [
+          ...definition.fields.filter((field) => field.name !== 'product'),
+          QWEN_PRODUCT_FIELD,
+        ],
+      };
+
+const PLAN_REQUIRED_FIELDS = ['base_url', 'api_key', 'name'] as const;
+
+/** Host field sets may omit the Manager-owned product, but never rename or drop a required one. */
+export const isPlanCredentialFieldSet = (pluginId: string, names: readonly string[]): boolean => {
+  if (new Set(names).size !== names.length) return false;
+  if (!PLAN_REQUIRED_FIELDS.every((name) => names.includes(name))) return false;
+  const allowed = new Set<string>([
+    ...PLAN_REQUIRED_FIELDS,
+    ...(pluginId === QWEN_PRODUCT_PLUGIN_ID ? ['product'] : []),
+  ]);
+  return names.every((name) => allowed.has(name));
 };

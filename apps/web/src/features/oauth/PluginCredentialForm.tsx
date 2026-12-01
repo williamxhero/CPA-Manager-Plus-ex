@@ -5,7 +5,10 @@ import { Input } from '@/components/ui/Input';
 import { oauthApi } from '@/services/api/oauth';
 import type { ApiClientRequestScope } from '@/services/api/client';
 import { useAuthStore, useNotificationStore } from '@/stores';
-import type { PluginCredentialFormDefinition } from './pluginCredentialMetadata';
+import type {
+  PluginCredentialField,
+  PluginCredentialFormDefinition,
+} from './pluginCredentialMetadata';
 import { isPlanCredentialPlugin } from '@/features/plugins/planPlugins';
 import styles from './OAuthPage.module.scss';
 
@@ -36,10 +39,14 @@ export function PluginCredentialForm({
   const formFields = isPlan
     ? [...definition.fields].sort(
         (left, right) =>
-          ['name', 'base_url', 'api_key'].indexOf(left.name) -
-          ['name', 'base_url', 'api_key'].indexOf(right.name)
+          ['name', 'product', 'base_url', 'api_key'].indexOf(left.name) -
+          ['name', 'product', 'base_url', 'api_key'].indexOf(right.name)
       )
     : definition.fields;
+  // Manager-owned enumerated fields carry a default, so an untouched form still
+  // submits the explicit value instead of an empty string.
+  const fieldValue = (field: PluginCredentialField): string =>
+    values[field.name] ?? field.defaultValue ?? '';
 
   useEffect(() => {
     mounted.current = true;
@@ -52,7 +59,7 @@ export function PluginCredentialForm({
     event.preventDefault();
     if (inFlight.current || loadingMetadata) return;
     const payload = Object.fromEntries(
-      definition.fields.map((field) => [field.name, values[field.name] || ''])
+      definition.fields.map((field) => [field.name, fieldValue(field)])
     );
     setError('');
     setCreatedLabel('');
@@ -141,22 +148,44 @@ export function PluginCredentialForm({
       autoComplete="off"
       noValidate
     >
-      {formFields.map((field) => (
-        <Input
-          key={field.name}
-          name={field.name}
-          label={field.label}
-          placeholder={field.placeholder}
-          type={field.type}
-          required={isPlan && field.name === 'base_url' ? false : field.required}
-          autoComplete={field.type === 'password' ? 'new-password' : 'off'}
-          value={values[field.name] || ''}
-          disabled={submitting || loadingMetadata}
-          onChange={(event) =>
-            setValues((previous) => ({ ...previous, [field.name]: event.target.value }))
-          }
-        />
-      ))}
+      {formFields.map((field) =>
+        field.type === 'select' ? (
+          <div className="form-group" key={field.name}>
+            <label htmlFor={`${field.name}-${pluginId}`}>{field.label}</label>
+            <select
+              id={`${field.name}-${pluginId}`}
+              name={field.name}
+              className="input"
+              value={fieldValue(field)}
+              disabled={submitting || loadingMetadata}
+              onChange={(event) =>
+                setValues((previous) => ({ ...previous, [field.name]: event.target.value }))
+              }
+            >
+              {(field.options ?? []).map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <Input
+            key={field.name}
+            name={field.name}
+            label={field.label}
+            placeholder={field.placeholder}
+            type={field.type}
+            required={isPlan && field.name === 'base_url' ? false : field.required}
+            autoComplete={field.type === 'password' ? 'new-password' : 'off'}
+            value={fieldValue(field)}
+            disabled={submitting || loadingMetadata}
+            onChange={(event) =>
+              setValues((previous) => ({ ...previous, [field.name]: event.target.value }))
+            }
+          />
+        )
+      )}
       <div className={styles.callbackActions}>
         <Button type="submit" loading={submitting || loadingMetadata}>
           {definition.submitLabel}
