@@ -14,6 +14,8 @@ const planCredentialKeys = [
   'success',
   'failed',
   'duplicate',
+  'qwen_endpoint_required',
+  'qwen_endpoint_mismatch',
 ];
 
 const locales = { en, ru, zhCN, zhTW };
@@ -63,6 +65,11 @@ describe('plan credentials app wiring', () => {
         expect(messages?.[key].trim().length, `${name}:plan_credentials.${key}`).toBeGreaterThan(0);
       }
       expect(messages?.required_field, name).toContain('{{field}}');
+      // A mismatch and a missing Coding Plan endpoint must name both official regions.
+      expect(messages?.qwen_endpoint_required, name).toContain('{{china}}');
+      expect(messages?.qwen_endpoint_required, name).toContain('{{intl}}');
+      expect(messages?.qwen_endpoint_mismatch, name).toContain('{{actual}}');
+      expect(messages?.qwen_endpoint_mismatch, name).toContain('{{product}}');
       expect(getPlanNav(locale).plan_credentials, name).toBe(messages?.title);
       expect(getPlanNav(locale).plan_credentials_short.trim().length, name).toBeGreaterThan(0);
     }

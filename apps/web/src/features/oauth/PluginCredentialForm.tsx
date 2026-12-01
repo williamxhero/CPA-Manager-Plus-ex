@@ -9,6 +9,14 @@ import type {
   PluginCredentialField,
   PluginCredentialFormDefinition,
 } from './pluginCredentialMetadata';
+import { QWEN_PRODUCT_FIELD, QWEN_PRODUCT_PLUGIN_ID } from './pluginCredentialMetadata';
+import {
+  defaultQwenPlanEndpoint,
+  isQwenProduct,
+  readQwenPlanEndpointIssue,
+  QWEN_CODING_PLAN_URLS,
+  type QwenProduct,
+} from '@/services/api/qwenPlanProducts';
 import { isPlanCredentialPlugin } from '@/features/plugins/planPlugins';
 import styles from './OAuthPage.module.scss';
 
@@ -35,7 +43,11 @@ export function PluginCredentialForm({
   const [createdLabel, setCreatedLabel] = useState('');
   const mounted = useRef(false);
   const inFlight = useRef(false);
+  // Only a value the Manager filled in itself may follow a product change; anything
+  // the operator typed is reported as a mismatch instead of being rewritten.
+  const baseURLAuto = useRef(true);
   const isPlan = isPlanCredentialPlugin(pluginId);
+  const isQwen = pluginId === QWEN_PRODUCT_PLUGIN_ID;
   const formFields = isPlan
     ? [...definition.fields].sort(
         (left, right) =>
@@ -47,6 +59,33 @@ export function PluginCredentialForm({
   // submits the explicit value instead of an empty string.
   const fieldValue = (field: PluginCredentialField): string =>
     values[field.name] ?? field.defaultValue ?? '';
+
+  const productLabel = (product: string): string =>
+    QWEN_PRODUCT_FIELD.options?.find((option) => option.value === product)?.label ?? product;
+  const selectedProduct = (): QwenProduct | undefined => {
+    const value = values[QWEN_PRODUCT_FIELD.name] ?? QWEN_PRODUCT_FIELD.defaultValue;
+    return isQwenProduct(value) ? value : undefined;
+  };
+
+  /**
+   * A product change carries only the endpoint the Manager itself would fill in.
+   * Coding Plan has two official regions, so it stays empty and the operator
+   * states one instead of inheriting the Token Plan default.
+   */
+  const changeProduct = (product: string) => {
+    const nextDefault = isQwenProduct(product) ? defaultQwenPlanEndpoint(product) : '';
+    setValues((previous) => {
+      const next = { ...previous, [QWEN_PRODUCT_FIELD.name]: product };
+      const current = previous.base_url ?? '';
+      next.base_url = baseURLAuto.current ? nextDefault : current;
+      return next;
+    });
+  };
+
+  const changeBaseURL = (value: string) => {
+    baseURLAuto.current = false;
+    setValues((previous) => ({ ...previous, base_url: value }));
+  };
 
   useEffect(() => {
     mounted.current = true;
@@ -82,6 +121,30 @@ export function PluginCredentialForm({
         return;
       }
     }
+    if (isQwen) {
+      const product = selectedProduct();
+      if (product) {
+        const issue = readQwenPlanEndpointIssue(product, payload.base_url);
+        if (issue === 'endpoint_required') {
+          setError(
+            t('plan_credentials.qwen_endpoint_required', {
+              china: QWEN_CODING_PLAN_URLS[0],
+              intl: QWEN_CODING_PLAN_URLS[1],
+            })
+          );
+          return;
+        }
+        if (issue === 'endpoint_mismatch') {
+          setError(
+            t('plan_credentials.qwen_endpoint_mismatch', {
+              product: productLabel(product),
+              actual: productLabel(product === 'token-plan' ? 'coding-plan' : 'token-plan'),
+            })
+          );
+          return;
+        }
+      }
+    }
     const isConnectionCurrent = () => {
       const auth = useAuthStore.getState();
       return (
@@ -114,6 +177,7 @@ export function PluginCredentialForm({
               ])
             )
       );
+      if (isPlan) baseURLAuto.current = true;
       setCreatedLabel(response?.label || '');
       if (!isPlan) onCreated();
       showNotification(t('plan_credentials.success', { defaultValue: '凭证添加成功' }), 'success');
@@ -158,9 +222,11 @@ export function PluginCredentialForm({
               className="input"
               value={fieldValue(field)}
               disabled={submitting || loadingMetadata}
-              onChange={(event) =>
-                setValues((previous) => ({ ...previous, [field.name]: event.target.value }))
-              }
+              onChange={(event) => {
+                if (isQwen && field.name === QWEN_PRODUCT_FIELD.name)
+                  changeProduct(event.target.value);
+                else setValues((previous) => ({ ...previous, [field.name]: event.target.value }));
+              }}
             >
               {(field.options ?? []).map((option) => (
                 <option key={option.value} value={option.value}>
@@ -174,15 +240,20 @@ export function PluginCredentialForm({
             key={field.name}
             name={field.name}
             label={field.label}
-            placeholder={field.placeholder}
+            placeholder={
+              isQwen && field.name === 'base_url' && selectedProduct() === 'coding-plan'
+                ? `${QWEN_CODING_PLAN_URLS[0]} | ${QWEN_CODING_PLAN_URLS[1]}`
+                : field.placeholder
+            }
             type={field.type}
             required={isPlan && field.name === 'base_url' ? false : field.required}
             autoComplete={field.type === 'password' ? 'new-password' : 'off'}
             value={fieldValue(field)}
             disabled={submitting || loadingMetadata}
-            onChange={(event) =>
-              setValues((previous) => ({ ...previous, [field.name]: event.target.value }))
-            }
+            onChange={(event) => {
+              if (isQwen && field.name === 'base_url') changeBaseURL(event.target.value);
+              else setValues((previous) => ({ ...previous, [field.name]: event.target.value }));
+            }}
           />
         )
       )}

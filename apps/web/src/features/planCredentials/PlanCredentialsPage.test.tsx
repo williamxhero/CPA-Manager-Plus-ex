@@ -339,6 +339,108 @@ describe('PlanCredentialsPage', () => {
     expect(section(0).findByType('select').props.value).toBe('token-plan');
   });
 
+  it('requires an explicit Coding Plan endpoint instead of inheriting the Token Plan default', async () => {
+    await render();
+
+    await act(async () => {
+      section(0)
+        .findByType('select')
+        .props.onChange({ target: { value: 'coding-plan' } });
+    });
+    await fill('api_key', 'test-secret-key');
+    await submit(0);
+
+    // A blank URL means "the official provider default", which only describes Token Plan.
+    expect(mocks.submit).not.toHaveBeenCalled();
+    const alert = text(section(0).findByProps({ role: 'alert' }));
+    expect(alert).toContain('https://coding.dashscope.aliyuncs.com/v1');
+    expect(alert).toContain('https://coding-intl.dashscope.aliyuncs.com/v1');
+  });
+
+  it('rejects an official endpoint that belongs to the other Qwen product', async () => {
+    await render();
+
+    await fill('base_url', 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
+    await act(async () => {
+      section(0)
+        .findByType('select')
+        .props.onChange({ target: { value: 'coding-plan' } });
+    });
+    await fill('api_key', 'test-secret-key');
+    await submit(0);
+
+    expect(mocks.submit).not.toHaveBeenCalled();
+    const alert = text(section(0).findByProps({ role: 'alert' }));
+    expect(alert).toContain('Token Plan');
+    expect(alert).toContain('Coding Plan');
+    // The endpoint the operator entered is reported, never silently rewritten.
+    expect(
+      section(0)
+        .findAllByType(Input)
+        .find((input) => input.props.name === 'base_url')!.props.value
+    ).toBe('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
+  });
+
+  it('keeps a manually entered endpoint when the product changes', async () => {
+    await render();
+
+    await fill('base_url', 'https://proxy.example.internal/qwen/v1');
+    await act(async () => {
+      section(0)
+        .findByType('select')
+        .props.onChange({ target: { value: 'coding-plan' } });
+    });
+    expect(
+      section(0)
+        .findAllByType(Input)
+        .find((input) => input.props.name === 'base_url')!.props.value
+    ).toBe('https://proxy.example.internal/qwen/v1');
+
+    await fill('api_key', 'test-secret-key');
+    await submit(0);
+    // A custom gateway carries no product evidence, so it stays valid and untouched.
+    expect(mocks.submit).toHaveBeenCalledWith(
+      ids[0],
+      metadata(ids[0]).submit_path,
+      expect.objectContaining({
+        base_url: 'https://proxy.example.internal/qwen/v1',
+        product: 'coding-plan',
+      }),
+      expect.anything()
+    );
+  });
+
+  it('states the Token Plan endpoint once the product is chosen again', async () => {
+    await render();
+
+    const chooseProduct = async (value: string) => {
+      await act(async () => {
+        section(0).findByType('select').props.onChange({ target: { value } });
+      });
+    };
+    await chooseProduct('coding-plan');
+    await chooseProduct('token-plan');
+
+    // Only a value the Manager itself would fill in follows the product.
+    expect(
+      section(0)
+        .findAllByType(Input)
+        .find((input) => input.props.name === 'base_url')!.props.value
+    ).toBe('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
+
+    await fill('api_key', 'test-secret-key');
+    await submit(0);
+    expect(mocks.submit).toHaveBeenCalledWith(
+      ids[0],
+      metadata(ids[0]).submit_path,
+      expect.objectContaining({
+        base_url: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+        product: 'token-plan',
+      }),
+      expect.anything()
+    );
+  });
+
   it('uses the returned masked-key label when alias is blank, without displaying the raw key', async () => {
     mocks.submit.mockResolvedValue({ ok: true, id: 'credential-2', label: 'sk-***1234' });
     await render();

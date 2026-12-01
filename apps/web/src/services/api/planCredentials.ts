@@ -6,6 +6,8 @@ import {
   type AuthFileStatusTarget,
 } from './authFiles';
 import { sha256RawTextHex } from '@/utils/apiKeyHash';
+import { readQwenPlanEndpointIssue } from './qwenPlanProducts';
+import { QWEN_TOKEN_PLAN_URL, isQwenProduct } from './qwenPlanProducts';
 import {
   readAuthFileStatusAuthIndex,
   readAuthFileStatusProvider,
@@ -13,18 +15,10 @@ import {
 } from '@/utils/authFileStatusMutation';
 
 export const PLAN_CREDENTIAL_DEFAULT_URLS: Readonly<Record<string, string>> = {
-  qwen: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+  qwen: QWEN_TOKEN_PLAN_URL,
   'opencode-go': 'https://opencode.ai/zen/go/v1',
 };
 
-/**
- * The two official Qwen plans a credential can belong to. Enrollment states one
- * explicitly instead of letting Core or the plugin infer it from the base URL.
- */
-export const QWEN_PRODUCTS = ['token-plan', 'coding-plan'] as const;
-export type QwenProduct = (typeof QWEN_PRODUCTS)[number];
-export const isQwenProduct = (value: unknown): value is QwenProduct =>
-  typeof value === 'string' && (QWEN_PRODUCTS as readonly string[]).includes(value);
 const pluginProviders: Readonly<Record<string, string>> = {
   'cpa-credential-qwen': 'qwen',
   'cpa-credential-opencode': 'opencode-go',
@@ -342,6 +336,16 @@ export const planCredentialsApi = {
       baseURL.includes(key)
     ) {
       throw new Error('Invalid credential Base URL');
+    }
+    // The declared product and the endpoint must describe the same plan family.
+    // Official hosts are checked against the product; a custom host carries no
+    // product evidence and stays untouched.
+    if (provider === 'qwen' && isQwenProduct(product)) {
+      const issue = readQwenPlanEndpointIssue(product, fields.base_url?.trim() ?? '');
+      if (issue === 'endpoint_required')
+        throw new Error('Coding Plan needs an explicit official Base URL (China or international)');
+      if (issue === 'endpoint_mismatch')
+        throw new Error('Base URL endpoint does not match the selected Qwen product');
     }
     const id = `${provider}-key-${sha256RawTextHex(`${key}\0${baseURL}`)}`;
     const name = `${id}.json`;

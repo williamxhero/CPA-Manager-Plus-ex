@@ -328,7 +328,9 @@
     "invalid_base_url": "請輸入有效的 Base URL",
     "success": "憑證新增成功",
     "failed": "憑證新增失敗",
-    "duplicate": "憑證已存在"
+    "duplicate": "憑證已存在",
+    "qwen_endpoint_required": "Coding Plan 有兩個官方區域：請填寫 {{china}}（中國）或 {{intl}}（國際）",
+    "qwen_endpoint_mismatch": "此 Base URL 是 {{actual}} 的官方端點，與所選 {{product}} 不符；請改成 {{product}} 的官方端點或你自己的相容位址"
   },
   "usage_maintenance": {
     "archive_management": "封存管理",

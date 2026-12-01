@@ -1,5 +1,5 @@
 import { getPluginCredentialSubmitPath } from '@/services/api/oauth';
-import { QWEN_PRODUCTS, type QwenProduct } from '@/services/api/planCredentials';
+import { QWEN_PRODUCTS, type QwenProduct } from '@/services/api/qwenPlanProducts';
 import { isRecord } from '@/utils/helpers';
 
 export interface PluginCredentialFieldOption {

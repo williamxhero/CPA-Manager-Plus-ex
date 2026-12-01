@@ -24,9 +24,36 @@ export const EXPLICIT_CATALOG_REFRESH_PROVIDERS: ReadonlySet<string> = new Set([
 const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message.trim() : '';
 
+/** Core refuses a selected-credential refresh it cannot publish with this stable code. */
+const SELECTED_MODEL_REFRESH_UNSUPPORTED = 'selected_model_refresh_unsupported';
+
+/**
+ * Reads the machine-readable code from a relayed Core body. The API layer keeps
+ * only a normalized human message, so the body code is the one stable signal
+ * left for a 409 the panel must not report as a generic failure.
+ */
+const readErrorCode = (error: unknown): string => {
+  if (!error || typeof error !== 'object') return '';
+  const bodies = [(error as { details?: unknown }).details, (error as { data?: unknown }).data];
+  for (const body of bodies) {
+    if (!body || typeof body !== 'object') continue;
+    const payload = body as Record<string, unknown>;
+    const nested = payload.error;
+    const code =
+      typeof nested === 'string'
+        ? nested
+        : nested && typeof nested === 'object'
+          ? (nested as Record<string, unknown>).code
+          : payload.code;
+    if (typeof code === 'string' && code.trim()) return code.trim();
+  }
+  return '';
+};
+
 const isUnsupportedEndpointError = (error: unknown, includeBadRequest = false): boolean => {
   const status = getHttpStatusCode(error);
   if (status === 404 || status === 405 || (includeBadRequest && status === 400)) return true;
+  if (status === 409 && readErrorCode(error) === SELECTED_MODEL_REFRESH_UNSUPPORTED) return true;
   return /(?:404|405|not found|unsupported|unknown channel)/i.test(getErrorMessage(error));
 };
 

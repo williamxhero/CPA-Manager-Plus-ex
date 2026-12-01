@@ -330,7 +330,9 @@
     "invalid_base_url": "Please enter a valid Base URL",
     "success": "Credential added successfully",
     "failed": "Failed to add credential",
-    "duplicate": "Credential already exists"
+    "duplicate": "Credential already exists",
+    "qwen_endpoint_required": "Coding Plan has two official regions: enter {{china}} (China) or {{intl}} (international)",
+    "qwen_endpoint_mismatch": "This Base URL is an official {{actual}} endpoint, which does not match the selected {{product}}. Use a {{product}} endpoint or your own compatible gateway."
   },
   "usage_maintenance": {
     "archive_management": "Archive management",
