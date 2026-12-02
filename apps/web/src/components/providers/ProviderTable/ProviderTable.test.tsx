@@ -190,6 +190,7 @@ describe('ProviderTable', () => {
     const renderedRows = getRows(renderer);
     expect(renderedRows).toHaveLength(4);
     for (const row of renderedRows) {
+      expect(row.findAllByProps({ role: 'cell' })).toHaveLength(headers.length);
       expect(
         row.findAll((node) => node.props['data-provider-auto-state'] !== undefined)
       ).toHaveLength(0);
@@ -197,11 +198,19 @@ describe('ProviderTable', () => {
     act(() => renderer.unmount());
   });
 
-  it('has no paid balance column and keeps the manual switch', () => {
-    const rows = buildProviderRows({ ...emptyInput, codex: [{ apiKey: 'key' }] });
-    const renderer = renderTable(rows);
+  it('has no paid balance column and still lets admins manually enable OpenAI-compatible providers', () => {
+    const rows = buildProviderRows({
+      ...emptyInput,
+      openai: [{ name: 'relay', baseUrl: 'https://relay.example', apiKeyEntries: [], disabled: true }],
+    });
+    const onToggle = vi.fn();
+    const renderer = renderTable(rows, { onToggle });
     expect(getText(renderer.root)).not.toContain('ai_providers.table_col_balance');
-    expect(getRows(renderer)[0].findAllByType(ToggleSwitch)).toHaveLength(1);
+    const manual = getRows(renderer)[0].findByType(ToggleSwitch);
+    expect(manual.props.checked).toBe(false);
+    expect(manual.props.disabled).toBe(false);
+    toggleSwitch(manual, true);
+    expect(onToggle).toHaveBeenCalledWith(rows[0], true);
     act(() => renderer.unmount());
   });
 

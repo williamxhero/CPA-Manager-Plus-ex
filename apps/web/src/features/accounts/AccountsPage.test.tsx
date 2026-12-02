@@ -24038,44 +24038,52 @@ describe('AccountsPage replacement flows', () => {
     expect(getAccountCardText(reopened, key)).toContain('Free');
   });
 
-  it('refreshes the adopted credential quota on the host subject after a confirmed reauthentication', async () => {
-    const authIndex = '0123456789abcdef';
-    const file = {
-      ...makeCodexFile('bound.json', authIndex, 'bound@example.com'),
-      account_id: 'bound-space',
-      last_refresh: 1_000,
-      modified: 1_100,
-    } as AuthFileItem;
-    mocks.files = [file];
-    const { calls, source } = installHostQuotaHarness({
-      authIndex, queryVersion: 7,
-      planAfterRefresh: () => ({ planType: 'free', modelQueryStatus: 'success', observedAtMs: Date.now() }),
-    });
-    const renderer = await renderAccountsPage();
+  it.each([7, 0])(
+    'refreshes the adopted credential quota once at host query version %s after confirmed reauthentication',
+    async (queryVersion) => {
+      const authIndex = '0123456789abcdef';
+      const file = {
+        ...makeCodexFile('bound.json', authIndex, 'bound@example.com'),
+        account_id: 'bound-space',
+        last_refresh: 1_000,
+        modified: 1_100,
+      } as AuthFileItem;
+      mocks.files = [file];
+      const { calls, source } = installHostQuotaHarness({
+        authIndex,
+        queryVersion,
+        planAfterRefresh: () => ({
+          planType: 'free',
+          modelQueryStatus: 'success',
+          observedAtMs: Date.now(),
+        }),
+      });
+      const renderer = await renderAccountsPage();
 
-    await act(async () => {
-      findAccountCardButtonByAriaLabel(
-        renderer,
-        getAuthFileSelectionKey(file),
-        'auth_files.credential_refresh_button'
-      ).props.onClick();
-    });
-    expect(calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+      await act(async () => {
+        findAccountCardButtonByAriaLabel(
+          renderer,
+          getAuthFileSelectionKey(file),
+          'auth_files.credential_refresh_button'
+        ).props.onClick();
+      });
+      expect(calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
 
-    mocks.loadFiles.mockImplementationOnce(async () => {
-      mocks.files = [{ ...file, last_refresh: 3_000, modified: 3_100 }];
-      return mocks.files;
-    });
+      mocks.loadFiles.mockImplementationOnce(async () => {
+        mocks.files = [{ ...file, last_refresh: 3_000, modified: 3_100 }];
+        return mocks.files;
+      });
 
-    expect(await runCodexReauthSuccessAndCaptureError()).toBeUndefined();
-    await flushPromises();
+      expect(await runCodexReauthSuccessAndCaptureError()).toBeUndefined();
+      await flushPromises();
 
-    const posts = calls.filter(([, init]) => init?.method === 'POST');
-    expect(posts).toHaveLength(1);
-    expect(posts[0][0]).toBe('http://manager.local:18317/usage-service/full-refresh');
-    expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ purpose: 'manual', source });
-    expect(mocks.invalidateModels).toHaveBeenCalledWith(mocks.files[0], 'success', false);
-  });
+      const posts = calls.filter(([, init]) => init?.method === 'POST');
+      expect(posts).toHaveLength(1);
+      expect(posts[0][0]).toBe('http://manager.local:18317/usage-service/full-refresh');
+      expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ purpose: 'manual', source });
+      expect(mocks.invalidateModels).toHaveBeenCalledWith(mocks.files[0], 'success', false);
+    }
+  );
 
   it('reports a post-adoption quota failure separately from the confirmed reauthentication', async () => {
     const authIndex = '0123456789abcdef';
