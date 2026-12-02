@@ -50,10 +50,10 @@ func (s *Service) ResolveMatchAccess(ctx context.Context, b Binding) (MatchAcces
 	return MatchAccess{BaseURL: base, Credential: secret, binding: canonical(b), inventory: after, version: record.Version}, nil
 }
 
-// ConfigureMatch registers what the bound credential already proved. A
-// display-only reading collected during apply is projected for GET here, so the
-// no-upstream GET contract still holds: GET only ever serves stored material.
-func (s *Service) ConfigureMatch(ctx context.Context, a MatchAccess, adapter, endpoint string, reading *balance.Observation) error {
+// ConfigureMatch registers what the bound credential already proved. Nothing is
+// published from a probe: discovery only proves a contract, and the observation
+// itself stays owned by the authorized acquisition path.
+func (s *Service) ConfigureMatch(ctx context.Context, a MatchAccess, adapter, endpoint string) error {
 	if a.inventory == nil || a.Credential == "" {
 		return ErrInput
 	}
@@ -71,19 +71,13 @@ func (s *Service) ConfigureMatch(ctx context.Context, a MatchAccess, adapter, en
 		// Store the contract, not another copy of the bound inference key.
 		secret, clearSecret = "", true
 	}
-	status, err := s.Configure(ctx, Update{
+	_, err := s.Configure(ctx, Update{
 		Config:         config,
 		Secret:         secret,
 		ClearSecret:    clearSecret,
 		matchInventory: a.inventory,
 	})
-	if err != nil {
-		return err
-	}
-	if reading != nil {
-		projectPublishedNewAPI(ctx, status.Config, reading)
-	}
-	return nil
+	return err
 }
 
 func (s *Service) boundTokenKey(ctx context.Context, job Job, endpoint string) (string, error) {

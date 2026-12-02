@@ -294,6 +294,24 @@ it('shows unmatched candidates with their HTTP statuses and failure reasons', as
   expect(applyButton()).toBeUndefined();
 });
 
+it('shows the legacy enrollment answer instead of a match error', async () => {
+  routes(baseline, {
+    status: 'needs_web_enrollment',
+    adapter: 'newapi-browser-session-v1',
+    endpoint: 'https://api.liangrekui.com/api/user/self',
+    confidence: 100,
+    reason: 'browser_session_required',
+    candidates: [],
+    enrollmentEntry: '/usage-service/official-balance',
+  });
+  await render();
+  await preview();
+  expect(text()).toContain('需要网页/浏览器会话登记');
+  expect(text()).toContain('newapi-browser-session-v1');
+  expect(text()).not.toContain('暂时无法自动匹配余额来源');
+  expect(applyButton()).toBeUndefined();
+});
+
 it('drops non-contract fields, URLs with userinfo, and raw failure text', async () => {
   routes(baseline, {
     status: 'unmatched',

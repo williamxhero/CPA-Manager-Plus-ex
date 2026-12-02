@@ -8,15 +8,14 @@ import (
 	"strings"
 )
 
-// ProbeResult holds only allowlisted evidence and typed display-only readings.
-// The matcher does not return the readings as evidence.
+// ProbeResult contains only controlled evidence, never a header, body, value
+// or transport error that could echo the bearer credential.
 type ProbeResult struct {
 	Status           int
 	Fields           []string
 	JSON             bool
 	Reason           string
 	NativeQuotaState string // controlled enum; never contains a quota value
-	Reading          *Observation
 }
 
 // ProbeSource makes one GET on the existing pinned balance transport.
@@ -77,18 +76,16 @@ func ProbeSource(ctx context.Context, adapter, endpoint, credential string, netw
 	case OpenAICompatUsageV1:
 		if amount, field, ok := parseCompatUsageBalance(body); ok && amount != credential {
 			out.Fields = []string{field}
-			out.Reading = &Observation{Currency: "USD", AmountDecimal: amount, Semantic: "provider_reported_balance"}
 		}
 	case NewAPITokenUsageV1:
-		// Evidence stays enum-only; the typed reading is display material the
-		// matcher never returns as evidence, and never echoes the probe key.
+		// Evidence stays enum-only; a quota value is never serialized, and the
+		// probe never echoes the key it read with.
 		if quota, _ := parseNewAPITokenUsage(body); quota != nil && quota.State != "unknown" && (quota.Remaining == nil || *quota.Remaining != credential) {
 			out.NativeQuotaState = quota.State
 			out.Fields = []string{"code", "data.object", "data.unlimited_quota"}
 			if quota.State == "finite" {
 				out.Fields = append(out.Fields, "data.total_available")
 			}
-			out.Reading = &Observation{NativeQuota: quota, Semantic: "key_remaining"}
 		}
 	}
 	// DeepInfra and compat usage specify USD in their adapter contract rather
@@ -99,7 +96,6 @@ func ProbeSource(ctx context.Context, adapter, endpoint, credential string, netw
 		out.Reason = "contract_mismatch"
 	} else if !out.JSON {
 		out.Reason = "non_json_content_type"
-		out.Reading = nil
 	}
 	return out
 }

@@ -29,8 +29,6 @@ type Result struct {
 	Applied         bool        `json:"applied"`
 	ApplyReason     string      `json:"applyReason,omitempty"`
 	EnrollmentEntry string      `json:"enrollmentEntry,omitempty"`
-
-	reading *balance.Observation
 }
 
 type Candidate struct {
@@ -78,15 +76,51 @@ func probesForHost(host string) []probeCandidate {
 // Preserved from work/legacy-balance-matcher: these paid-access hosts expose no
 // verified key-readable quota contract, so discovery answers with the enrollment
 // entry the browser-session flow needs instead of probing with the bound
-// credential. Hosts with an observed token-usage contract (api-top.com,
-// api.layso.ai, kele520.com, api.liangrekui.com) keep the read-only token probe
-// from #108: an enrollment fingerprint there would hide a working key read.
-type enrollmentCandidate struct{ adapter, path, exact, entry string }
+// credential.
+//
+// api.layso.ai and api.liangrekui.com also answer the read-only token GET (#108),
+// so they probe first and only fall back to their legacy enrollment entry when
+// that read cannot prove a recharge balance (no credential, no usable response,
+// or an unlimited key). probeFirst records that order per host; it never
+// changes a token read that does prove an amount.
+type enrollmentCandidate struct {
+	adapter, path, exact, entry string
+	probeFirst                  bool
+}
 
 var enrollments = []enrollmentCandidate{
-	{balance.LaysoBillingWebV1, balance.LaysoBillingPath, "layso.ai", "/usage-service/official-balance/web-enrollment"},
-	{balance.NewAPIBrowserSessionV1, balance.NewAPIBrowserSessionPath, "code28.ccwu.cc", "/usage-service/official-balance"},
+	{balance.LaysoBillingWebV1, balance.LaysoBillingPath, "layso.ai", "/usage-service/official-balance/web-enrollment", false},
+	{balance.LaysoBillingWebV1, balance.LaysoBillingPath, "api.layso.ai", "/usage-service/official-balance/web-enrollment", true},
+	{balance.NewAPIBrowserSessionV1, balance.NewAPIBrowserSessionPath, "api.liangrekui.com", "/usage-service/official-balance", true},
+	{balance.NewAPIBrowserSessionV1, balance.NewAPIBrowserSessionPath, "code28.ccwu.cc", "/usage-service/official-balance", false},
 }
+
+func enrollmentFor(host string) (enrollmentCandidate, bool) {
+	for _, c := range enrollments {
+		if host == c.exact {
+			return c, true
+		}
+	}
+	return enrollmentCandidate{}, false
+}
+
+// enrollmentAnswer is the legacy fingerprint answer: static evidence, no
+// upstream work, and no credential. A browser-session entry is valid only from
+// its exact enrolled origin; the layso answer publishes the billing page itself.
+func enrollmentAnswer(c enrollmentCandidate, origin, host string) Result {
+	endpoint := origin + c.path
+	if c.adapter == balance.LaysoBillingWebV1 {
+		endpoint = balance.LaysoBillingPage
+	}
+	out := resultFrom(Evidence{Source: "fingerprint", Host: host, Adapter: c.adapter, URL: endpoint, Fields: []string{}, Timestamp: time.Now().UTC(), Score: 100}, []Candidate{})
+	out.Status, out.Reason, out.EnrollmentEntry = "needs_web_enrollment", "browser_session_required", c.entry
+	return out
+}
+
+// provesRechargeBalance reports whether a matched token read carries an amount.
+// An unlimited key answers 200 with a placeholder total, so it cannot prove a
+// recharge balance by itself.
+func provesRechargeBalance(e Evidence) bool { return e.NativeQuotaState == "finite" }
 
 type Options struct {
 	Network       balance.NetworkOptions
@@ -143,17 +177,7 @@ func (m *Matcher) Match(ctx context.Context, req Request) (Result, error) {
 		out.ApplyReason = "credential_unavailable"
 		return out, nil
 	}
-	if out.Adapter == balance.OpenAICompatUsageV1 && out.Evidence.Source == "fingerprint" {
-		// Preview is hostname-only. Apply may collect one display reading for
-		// GET, on the same bounded transport as unknown-host discovery.
-		if lease := m.hosts.acquire(ctx, out.Evidence.Host); lease != nil {
-			if lease.wait(ctx, m.options.HostInterval) {
-				out.reading = balance.ProbeSource(ctx, out.Adapter, out.Endpoint, access.Credential, m.options.Network).Reading
-			}
-			m.hosts.release(lease)
-		}
-	}
-	if err := m.official.ConfigureMatch(ctx, access, out.Adapter, out.Endpoint, out.reading); err != nil {
+	if err := m.official.ConfigureMatch(ctx, access, out.Adapter, out.Endpoint); err != nil {
 		if errors.Is(err, officialbalance.ErrMatchManual) {
 			out.ApplyReason = "manual_configuration"
 			return out, nil
@@ -192,21 +216,19 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 		endpoint := origin + c.path
 		return resultFrom(Evidence{Source: "fingerprint", Host: host, Adapter: c.adapter, URL: endpoint, Fields: []string{}, Timestamp: time.Now().UTC(), Score: 100}, []Candidate{})
 	}
-	for _, c := range enrollments {
-		if host != c.exact {
-			continue
-		}
-		endpoint := origin + c.path
-		if c.adapter == balance.LaysoBillingWebV1 {
-			endpoint = balance.LaysoBillingPage
-		} else if origin != "https://"+host {
-			return unmatched("invalid_base_url")
-		}
-		out := resultFrom(Evidence{Source: "fingerprint", Host: host, Adapter: c.adapter, URL: endpoint, Fields: []string{}, Timestamp: time.Now().UTC(), Score: 100}, []Candidate{})
-		out.Status, out.Reason, out.EnrollmentEntry = "needs_web_enrollment", "browser_session_required", c.entry
-		return out
+	enrollment, enrolled := enrollmentFor(host)
+	if enrolled && enrollment.adapter != balance.LaysoBillingWebV1 && origin != "https://"+host {
+		return unmatched("invalid_base_url")
+	}
+	if enrolled && !enrollment.probeFirst {
+		return enrollmentAnswer(enrollment, origin, host)
 	}
 	if credential == "" {
+		// No key to read: the legacy enrollment fallback is the only answer that
+		// still tells the operator how to enroll this host.
+		if enrolled {
+			return enrollmentAnswer(enrollment, origin, host)
+		}
 		return unmatched("credential_unavailable")
 	}
 	lease := m.hosts.acquire(ctx, host)
@@ -217,10 +239,8 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 	}
 	defer m.hosts.release(lease)
 	var best Evidence
-	var reading *balance.Observation
 	leaders := 0
 	for _, c := range probesForHost(host) {
-		var probeReading *balance.Observation
 		e := Evidence{Source: "probe", Host: host, Adapter: c.adapter, URL: origin + c.path, Fields: []string{}, Timestamp: time.Now().UTC()}
 		if !lease.wait(ctx, m.options.HostInterval) {
 			e.Reason = "probe_budget_exhausted"
@@ -228,7 +248,6 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 			e.Timestamp = time.Now().UTC()
 			p := balance.ProbeSource(ctx, c.adapter, e.URL, credential, m.options.Network)
 			e.Status, e.Fields, e.Reason, e.NativeQuotaState = p.Status, p.Fields, p.Reason, p.NativeQuotaState
-			probeReading = p.Reading
 			if len(p.Fields) != 0 {
 				e.Score = 80 // successful status and valid adapter contract
 				if p.JSON {
@@ -240,7 +259,7 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 		}
 		out.Candidates = append(out.Candidates, Candidate{Adapter: c.adapter, Evidence: e})
 		if e.Score > best.Score {
-			best, leaders, reading = e, 1, probeReading
+			best, leaders = e, 1
 		} else if e.Score == best.Score {
 			leaders++
 		}
@@ -254,9 +273,16 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 	case leaders != 1:
 		out.Reason = "tied_candidates"
 	default:
-		result := resultFrom(best, out.Candidates)
-		result.reading = reading
-		return result
+		if enrolled && enrollment.probeFirst && !provesRechargeBalance(best) {
+			// The token read is real but carries no recharge amount, so the host
+			// keeps its legacy enrollment answer instead of a silent no-amount
+			// match.
+			break
+		}
+		return resultFrom(best, out.Candidates)
+	}
+	if enrolled && enrollment.probeFirst {
+		return enrollmentAnswer(enrollment, origin, host)
 	}
 	return out
 }

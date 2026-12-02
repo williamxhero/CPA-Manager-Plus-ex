@@ -646,6 +646,14 @@ export function OfficialBalancePanel({
             )}
           </div>
         )}
+        {match?.status === 'needs_web_enrollment' && (
+          <div>
+            <p role="status">{`需要网页/浏览器会话登记：${match.adapter}`}</p>
+            {/* The compact drawer cannot register these protocols; the full panel
+                owns their enrollment forms. */}
+            <p>{`登记入口：${match.enrollmentEntry} · 请在完整面板中选择该协议并完成登记后重新匹配。`}</p>
+          </div>
+        )}
         {proposal && (
           <div>
             <p role="status">

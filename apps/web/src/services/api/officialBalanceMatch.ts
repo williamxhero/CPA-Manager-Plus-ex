@@ -57,6 +57,15 @@ export interface BalanceMatchEvidence {
   nativeQuotaState?: 'finite' | 'unlimited';
   reason?: string;
 }
+// Legacy paid-access enrollment entries the Manager may answer with when a bound
+// key cannot prove a recharge balance. The entry path is fixed per protocol.
+const enrollmentEntries = {
+  layso_billing_web_v1: '/usage-service/official-balance/web-enrollment',
+  'newapi-browser-session-v1': '/usage-service/official-balance',
+} as const;
+export type EnrollmentAdapter = keyof typeof enrollmentEntries;
+const isEnrollmentAdapter = (value: unknown): value is EnrollmentAdapter =>
+  typeof value === 'string' && Object.prototype.hasOwnProperty.call(enrollmentEntries, value);
 export type BalanceMatch =
   | { status: 'unmatched'; reason?: string; candidates: BalanceMatchEvidence[] }
   | {
@@ -65,7 +74,8 @@ export type BalanceMatch =
       evidence: BalanceMatchEvidence;
       applied: boolean;
       applyReason?: 'manual_configuration' | 'credential_unavailable';
-    };
+    }
+  | { status: 'needs_web_enrollment'; adapter: EnrollmentAdapter; enrollmentEntry: string };
 
 const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
@@ -140,6 +150,18 @@ export async function matchOfficialBalance(
     )
   );
   // Project only the public evidence contract; never retain extra response fields.
+  if (result.status === 'needs_web_enrollment') {
+    // The legacy enrollment answer names a protocol plus its own fixed entry.
+    const adapter = result.adapter;
+    const entry = result.enrollmentEntry;
+    if (
+      !isEnrollmentAdapter(adapter) ||
+      typeof entry !== 'string' ||
+      entry !== enrollmentEntries[adapter]
+    )
+      throw new Error('invalid_balance_match');
+    return { status: 'needs_web_enrollment', adapter, enrollmentEntry: entry };
+  }
   if (result.status === 'unmatched') {
     const candidates = Array.isArray(result.candidates) ? result.candidates : [];
     return {

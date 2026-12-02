@@ -105,6 +105,38 @@ it.each([
   await expect(read()).rejects.toThrow('invalid_balance_match');
 });
 
+it('accepts the legacy enrollment answer with its own fixed entry', async () => {
+  respond({
+    status: 'needs_web_enrollment',
+    adapter: 'layso_billing_web_v1',
+    endpoint: 'https://layso.ai/dashboard/models',
+    confidence: 100,
+    reason: 'browser_session_required',
+    candidates: [],
+    enrollmentEntry: '/usage-service/official-balance/web-enrollment',
+  });
+  await expect(read()).resolves.toEqual({
+    status: 'needs_web_enrollment',
+    adapter: 'layso_billing_web_v1',
+    enrollmentEntry: '/usage-service/official-balance/web-enrollment',
+  });
+});
+
+it.each([
+  [
+    'foreign entry',
+    { adapter: 'layso_billing_web_v1', enrollmentEntry: '/usage-service/official-balance' },
+  ],
+  [
+    'probe adapter',
+    { adapter: 'newapi-token-usage-v1', enrollmentEntry: '/usage-service/official-balance' },
+  ],
+  ['missing entry', { adapter: 'newapi-browser-session-v1' }],
+])('rejects an enrollment answer with %s', async (_name, payload) => {
+  respond({ status: 'needs_web_enrollment', ...payload });
+  await expect(read()).rejects.toThrow('invalid_balance_match');
+});
+
 it('filters unmatched newapi candidates through the same allowlist', async () => {
   respond({
     status: 'unmatched',
