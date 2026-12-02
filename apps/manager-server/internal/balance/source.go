@@ -58,7 +58,7 @@ func ValidateAdapterSource(adapter, endpoint string, permits []string) error {
 	case "deepinfra":
 		path = "/payment/checklist"
 	case NewAPIUserSelfV1, NewAPIBrowserSessionV1:
-		path = "/api/user/self"
+		path = NewAPIBrowserSessionPath
 	case NewAPITokenUsageV1:
 		path = NewAPITokenUsagePath
 	case OpenAICompatUsageV1:

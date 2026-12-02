@@ -6,7 +6,8 @@ const LaysoBillingWebV1 = "layso_billing_web_v1"
 
 // LaysoBillingPage is the observed logged-in wallet surface (Account balance).
 // /billing is recharge history; /dashboard/usage Total spend is cumulative spend.
-const LaysoBillingPage = "https://layso.ai/dashboard/models"
+const LaysoBillingPath = "/dashboard/models"
+const LaysoBillingPage = "https://layso.ai" + LaysoBillingPath
 
 // WebConfig registers expected read-only source authority. These declarations
 // are not proof of browser/profile mapping, a login, or account/key ownership.

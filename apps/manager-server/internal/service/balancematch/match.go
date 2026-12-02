@@ -19,15 +19,18 @@ type Request struct {
 }
 
 type Result struct {
-	Status      string      `json:"status"`
-	Adapter     string      `json:"adapter,omitempty"`
-	Endpoint    string      `json:"endpoint,omitempty"`
-	Confidence  int         `json:"confidence"`
-	Evidence    *Evidence   `json:"evidence,omitempty"`
-	Candidates  []Candidate `json:"candidates"`
-	Reason      string      `json:"reason,omitempty"`
-	Applied     bool        `json:"applied"`
-	ApplyReason string      `json:"applyReason,omitempty"`
+	Status          string      `json:"status"`
+	Adapter         string      `json:"adapter,omitempty"`
+	Endpoint        string      `json:"endpoint,omitempty"`
+	Confidence      int         `json:"confidence"`
+	Evidence        *Evidence   `json:"evidence,omitempty"`
+	Candidates      []Candidate `json:"candidates"`
+	Reason          string      `json:"reason,omitempty"`
+	Applied         bool        `json:"applied"`
+	ApplyReason     string      `json:"applyReason,omitempty"`
+	EnrollmentEntry string      `json:"enrollmentEntry,omitempty"`
+
+	reading *balance.Observation
 }
 
 type Candidate struct {
@@ -70,6 +73,19 @@ func probesForHost(host string) []probeCandidate {
 	default:
 		return candidates
 	}
+}
+
+// Preserved from work/legacy-balance-matcher: these paid-access hosts expose no
+// verified key-readable quota contract, so discovery answers with the enrollment
+// entry the browser-session flow needs instead of probing with the bound
+// credential. Hosts with an observed token-usage contract (api-top.com,
+// api.layso.ai, kele520.com, api.liangrekui.com) keep the read-only token probe
+// from #108: an enrollment fingerprint there would hide a working key read.
+type enrollmentCandidate struct{ adapter, path, exact, entry string }
+
+var enrollments = []enrollmentCandidate{
+	{balance.LaysoBillingWebV1, balance.LaysoBillingPath, "layso.ai", "/usage-service/official-balance/web-enrollment"},
+	{balance.NewAPIBrowserSessionV1, balance.NewAPIBrowserSessionPath, "code28.ccwu.cc", "/usage-service/official-balance"},
 }
 
 type Options struct {
@@ -127,7 +143,17 @@ func (m *Matcher) Match(ctx context.Context, req Request) (Result, error) {
 		out.ApplyReason = "credential_unavailable"
 		return out, nil
 	}
-	if err := m.official.ConfigureMatch(ctx, access, out.Adapter, out.Endpoint); err != nil {
+	if out.Adapter == balance.OpenAICompatUsageV1 && out.Evidence.Source == "fingerprint" {
+		// Preview is hostname-only. Apply may collect one display reading for
+		// GET, on the same bounded transport as unknown-host discovery.
+		if lease := m.hosts.acquire(ctx, out.Evidence.Host); lease != nil {
+			if lease.wait(ctx, m.options.HostInterval) {
+				out.reading = balance.ProbeSource(ctx, out.Adapter, out.Endpoint, access.Credential, m.options.Network).Reading
+			}
+			m.hosts.release(lease)
+		}
+	}
+	if err := m.official.ConfigureMatch(ctx, access, out.Adapter, out.Endpoint, out.reading); err != nil {
 		if errors.Is(err, officialbalance.ErrMatchManual) {
 			out.ApplyReason = "manual_configuration"
 			return out, nil
@@ -160,9 +186,25 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 		return unmatched("invalid_base_url")
 	}
 	for _, c := range candidates {
-		if host == c.exact || c.suffix != "" && strings.HasSuffix(host, "."+c.suffix) {
-			return resultFrom(Evidence{Source: "fingerprint", Host: host, Adapter: c.adapter, URL: origin + c.path, Fields: []string{}, Timestamp: time.Now().UTC(), Score: 100}, []Candidate{})
+		if host != c.exact && (c.suffix == "" || !strings.HasSuffix(host, "."+c.suffix)) {
+			continue
 		}
+		endpoint := origin + c.path
+		return resultFrom(Evidence{Source: "fingerprint", Host: host, Adapter: c.adapter, URL: endpoint, Fields: []string{}, Timestamp: time.Now().UTC(), Score: 100}, []Candidate{})
+	}
+	for _, c := range enrollments {
+		if host != c.exact {
+			continue
+		}
+		endpoint := origin + c.path
+		if c.adapter == balance.LaysoBillingWebV1 {
+			endpoint = balance.LaysoBillingPage
+		} else if origin != "https://"+host {
+			return unmatched("invalid_base_url")
+		}
+		out := resultFrom(Evidence{Source: "fingerprint", Host: host, Adapter: c.adapter, URL: endpoint, Fields: []string{}, Timestamp: time.Now().UTC(), Score: 100}, []Candidate{})
+		out.Status, out.Reason, out.EnrollmentEntry = "needs_web_enrollment", "browser_session_required", c.entry
+		return out
 	}
 	if credential == "" {
 		return unmatched("credential_unavailable")
@@ -175,8 +217,10 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 	}
 	defer m.hosts.release(lease)
 	var best Evidence
+	var reading *balance.Observation
 	leaders := 0
 	for _, c := range probesForHost(host) {
+		var probeReading *balance.Observation
 		e := Evidence{Source: "probe", Host: host, Adapter: c.adapter, URL: origin + c.path, Fields: []string{}, Timestamp: time.Now().UTC()}
 		if !lease.wait(ctx, m.options.HostInterval) {
 			e.Reason = "probe_budget_exhausted"
@@ -184,6 +228,7 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 			e.Timestamp = time.Now().UTC()
 			p := balance.ProbeSource(ctx, c.adapter, e.URL, credential, m.options.Network)
 			e.Status, e.Fields, e.Reason, e.NativeQuotaState = p.Status, p.Fields, p.Reason, p.NativeQuotaState
+			probeReading = p.Reading
 			if len(p.Fields) != 0 {
 				e.Score = 80 // successful status and valid adapter contract
 				if p.JSON {
@@ -195,7 +240,7 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 		}
 		out.Candidates = append(out.Candidates, Candidate{Adapter: c.adapter, Evidence: e})
 		if e.Score > best.Score {
-			best, leaders = e, 1
+			best, leaders, reading = e, 1, probeReading
 		} else if e.Score == best.Score {
 			leaders++
 		}
@@ -209,7 +254,9 @@ func (m *Matcher) detect(ctx context.Context, baseURL, credential string) Result
 	case leaders != 1:
 		out.Reason = "tied_candidates"
 	default:
-		return resultFrom(best, out.Candidates)
+		result := resultFrom(best, out.Candidates)
+		result.reading = reading
+		return result
 	}
 	return out
 }
