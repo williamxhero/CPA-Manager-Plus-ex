@@ -9,7 +9,6 @@ import (
 	ob "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/officialbalance"
 	rc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/resourcecapability"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
-	"sort"
 	"sync"
 	"time"
 
@@ -60,8 +59,6 @@ func New(st *store.Store, identity *rc.Service, official *ob.Service, credential
 	for _, option := range options {
 		option(s)
 	}
-	official.SetCompletionObserver(s.completedOfficial)
-	official.SetStartedObserver(s.startedOfficial)
 	credential.SetCompletionObserver(s.completedCredential)
 	credential.SetStartedObserver(s.startedCredential)
 	return s
@@ -73,102 +70,10 @@ func (s *Service) Inventory(ctx context.Context) (Inventory, error) {
 		return Inventory{}, ErrUnavailable
 	}
 	out := Inventory{Scope: n.Snapshot.Scope, ResourceCount: len(n.Snapshot.Resources), Sources: []SourceStatus{}}
-	rows := map[string]rc.Row{}
 	for _, r := range n.Snapshot.Resources {
-		if r.ResourceID != "" {
-			rows[r.ResourceID] = r
-		} else {
+		if r.ResourceID == "" {
 			out.UnidentifiedCount++
 		}
-	}
-	covered := map[string]bool{}
-	// Official groups include provider members and ONLY verified projection edges.
-	seen := map[string]bool{}
-	for _, row := range n.Snapshot.Resources {
-		if row.ResourceID == "" || seen[row.ResourceID] {
-			continue
-		}
-		seed := row
-		if row.ParentID != "" {
-			seed = rows[row.ParentID]
-		}
-		queue := []string{seed.ResourceID}
-		group := map[string]bool{}
-		targets := []rc.Target{}
-		disabled := false
-		valid := true
-		for len(queue) > 0 {
-			id := queue[0]
-			queue = queue[1:]
-			if group[id] {
-				continue
-			}
-			r, ok := rows[id]
-			if !ok {
-				valid = false
-				break
-			}
-			group[id] = true
-			seen[id] = true
-			targets = append(targets, r.Target)
-			disabled = disabled || r.Manual.Disabled
-			if r.Identity != "valid" || r.Readiness != "ready" {
-				valid = false
-			}
-			queue = append(queue, r.Members...)
-			for _, b := range r.SourceBindings {
-				queue = append(queue, b.ResourceID)
-			}
-		}
-		if !valid || len(targets) == 0 || len(targets) > 64 {
-			continue
-		}
-		sort.Slice(targets, func(i, j int) bool { return targets[i].ResourceID < targets[j].ResourceID })
-		b := ob.Binding{Scope: out.Scope, Targets: targets}
-		status, err := s.Official.InventoryStatus(ctx, b, n)
-		if err != nil {
-			return Inventory{}, ErrUnavailable
-		}
-		if !status.Configured && seed.Kind != "provider" {
-			continue
-		}
-		state, reason := status.State, ""
-		if !status.Configured {
-			state = "needs_configuration"
-			reason = "explicit_official_query_authorization_required"
-		}
-		if status.Configured {
-			for id := range group {
-				covered[id] = true
-			}
-		}
-		retry, err := s.Official.NextRetry(ctx, ob.Query{Binding: b, Version: status.Version})
-		if err != nil {
-			return Inventory{}, err
-		}
-		out.Sources = append(out.Sources, SourceStatus{WalletProof: verifiedWallet(status), RetryNotBeforeMS: retry, QueryCapable: status.Configured && status.DirectQuery, ID: sourceID(Official, out.Scope, targets), Request: SourceRequest{Kind: Official, Official: &ob.Query{Binding: b, Version: status.Version}}, Targets: targets, State: state, Reason: reason, ManualDisabled: disabled, Attempt: status.Attempt, LastSuccess: status.LastSuccess, Stale: status.Stale})
-	}
-	// Explicit per-member monetary sources are independent authorized queries.
-	// A group's query credential cannot stand in for its other runtime keys.
-	for _, row := range n.Snapshot.Resources {
-		if row.Kind != "credential" || row.ParentID == "" || row.Identity != "valid" || row.Readiness != "ready" || len(row.SourceBindings) != 0 {
-			continue
-		}
-		b := ob.Binding{Scope: out.Scope, Targets: []rc.Target{row.Target}}
-		status, err := s.Official.InventoryStatus(ctx, b, n)
-		if err != nil {
-			return Inventory{}, ErrUnavailable
-		}
-		if !status.Configured {
-			continue
-		}
-		q := ob.Query{Binding: b, Version: status.Version}
-		retry, err := s.Official.NextRetry(ctx, q)
-		if err != nil {
-			return Inventory{}, err
-		}
-		out.Sources = append(out.Sources, SourceStatus{WalletProof: verifiedWallet(status), RetryNotBeforeMS: retry, QueryCapable: status.DirectQuery, ID: sourceID(Official, out.Scope, b.Targets), Request: SourceRequest{Kind: Official, Official: &q}, Targets: b.Targets, State: status.State, ManualDisabled: row.Manual.Disabled, Attempt: status.Attempt, LastSuccess: status.LastSuccess, Stale: status.Stale})
-		covered[row.ResourceID] = true
 	}
 	if n.CredentialQuery.State == "available" {
 		statuses, err := s.Credential.InventoryStatuses(ctx, n)
@@ -177,15 +82,6 @@ func (s *Service) Inventory(ctx context.Context) (Inventory, error) {
 		}
 		for _, status := range statuses {
 			source := status.Source
-			allCovered := true
-			for _, t := range source.Targets {
-				if !covered[t.ResourceID] {
-					allCovered = false
-				}
-			}
-			if source.State != "ready" && allCovered {
-				continue
-			}
 			q := &cq.Query{Binding: source.Binding, SourceVersion: source.SourceVersion, AuthIndex: source.AuthIndex, Version: status.Version}
 			id := ""
 			if len(source.Targets) > 0 && source.Targets[0].ResourceID != "" {
@@ -226,21 +122,8 @@ func (s *Service) Inventory(ctx context.Context) (Inventory, error) {
 	if doc, err := s.Store.LatestFullRefresh(ctx); err == nil && doc != "" {
 		var latest Progress
 		if json.Unmarshal([]byte(doc), &latest) == nil && latest.Scope.InstanceID == out.Scope.InstanceID && latest.Scope.InstanceIncarnation == out.Scope.InstanceIncarnation {
+			filterCredentialProgress(&latest)
 			out.LatestRound = &latest
-			if latest.Scope == out.Scope {
-				for i := range out.Sources {
-					source := &out.Sources[i]
-					if source.WalletProof == nil {
-						continue
-					}
-					for _, item := range latest.Items {
-						if item.SharedWallet != nil && requestSame(source.Request, item.Request) && sameMembership(*source.WalletProof, item.SharedWallet.Membership) {
-							copy := *item.SharedWallet
-							source.SharedWallet = &copy
-						}
-					}
-				}
-			}
 		}
 	}
 	// The shared evidence is local to this read only. Always close with a fresh,

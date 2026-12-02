@@ -17,12 +17,9 @@ import (
 	managerconfigcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/managerconfig"
 	modelpricecontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/modelprice"
 	monitoringcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/monitoring"
-	officialbalancecontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/officialbalance"
 	panelcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/panel"
 	providerautostatecontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/providerautostate"
-	providergatecontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/providergate"
 	providerkeyaliascontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/providerkeyalias"
-	providerpolicycontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/providerpolicy"
 	proxycontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/proxy"
 	quotacooldowncontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/quotacooldown"
 	quotasnapshotcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/quotasnapshot"
@@ -57,12 +54,6 @@ func New(appCtx *app.Context) http.Handler {
 	panelHandler := &panelcontroller.Handler{App: appCtx}
 
 	mux := http.NewServeMux()
-	providerPolicyHandler := &providerpolicycontroller.Handler{App: appCtx}
-	mux.HandleFunc("/usage-service/provider-policy", providerPolicyHandler.Handle)
-	mux.HandleFunc("/usage-service/provider-policy/recover", providerPolicyHandler.HandleRecovery)
-	mux.HandleFunc("/usage-service/provider-policy/migration", providerPolicyHandler.HandleMigration)
-	providerGateHandler := &providergatecontroller.Handler{App: appCtx}
-	mux.HandleFunc("/usage-service/provider-gate", providerGateHandler.Handle)
 	providerAutoStateHandler := &providerautostatecontroller.Handler{App: appCtx}
 	mux.HandleFunc("/usage-service/provider-auto-state", providerAutoStateHandler.Handle)
 	credentialPolicyHandler := &credentialpolicycontroller.Handler{App: appCtx}
@@ -75,10 +66,6 @@ func New(appCtx *app.Context) http.Handler {
 	credentialQuotaHandler := &credentialquotacontroller.Handler{App: appCtx}
 	mux.HandleFunc("/usage-service/credential-quota", credentialQuotaHandler.Handle)
 	mux.HandleFunc("/usage-service/credential-quota/jobs/", credentialQuotaHandler.Handle)
-	officialBalanceHandler := &officialbalancecontroller.Handler{App: appCtx}
-	mux.HandleFunc("/usage-service/official-balance", officialBalanceHandler.Handle)
-	mux.HandleFunc("/usage-service/official-balance/match", officialBalanceHandler.Match)
-	mux.HandleFunc("/usage-service/official-balance/web-enrollment", officialBalanceHandler.Handle)
 	updates := &updatecheckcontroller.Handler{App: appCtx}
 	mux.HandleFunc("/usage-service/updates", middleware.WithCORS(appCtx.Config, updates.Handle))
 	mux.HandleFunc("/usage-service/updates/", middleware.WithCORS(appCtx.Config, updates.Handle))

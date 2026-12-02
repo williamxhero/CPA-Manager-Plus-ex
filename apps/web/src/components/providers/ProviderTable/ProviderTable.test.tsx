@@ -1,13 +1,12 @@
 import { act } from 'react';
 import { create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Button } from '@/components/ui/Button';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import type { ProviderKeyConfig } from '@/types';
 import { buildRecentRequestCompositeKey } from '@/utils/recentRequests';
 import { ProviderStatusBar } from '../ProviderStatusBar';
 import type { ProviderRecentUsageMap } from '../utils';
-import type { ProviderMoneyView } from '../useProviderMoneySummaries';
 import { buildProviderRows, type ProviderRow } from './rowData';
 import { filterAndSortProviderRows } from './sort';
 import { ProviderTable } from './ProviderTable';
@@ -17,41 +16,6 @@ vi.mock('react-i18next', () => ({
     t: (key: string) => key,
   }),
 }));
-
-const { moneyViews, officialViews } = vi.hoisted(() => ({
-  moneyViews: {} as Record<string, unknown>,
-  officialViews: {} as Record<string, unknown>,
-}));
-
-vi.mock('../useProviderMoneySummaries', () => ({
-  useProviderMoneySummaries: (rows: ProviderRow[]) => {
-    const views: Record<string, ProviderMoneyView> = {};
-    for (const row of rows) {
-      const view = moneyViews[row.key] as ProviderMoneyView | undefined;
-      if (view) views[row.key] = view;
-    }
-    return views;
-  },
-}));
-
-vi.mock('../useOfficialBalanceList', () => ({
-  useOfficialBalanceList: (rows: ProviderRow[]) => {
-    const views: Record<string, unknown> = {};
-    for (const row of rows) {
-      const view = officialViews[row.key];
-      if (view) views[row.key] = view;
-    }
-    return views;
-  },
-  clearOfficialBalanceCachesForTests: () => undefined,
-}));
-
-const moneyView = (...balances: Array<[string, string]>): ProviderMoneyView =>
-  ({
-    data: {
-      funding: [{ balances: balances.map(([currency, total]) => ({ currency, total })) }],
-    },
-  }) as unknown as ProviderMoneyView;
 
 const emptyInput = {
   gemini: [],
@@ -130,12 +94,6 @@ const keyDownInput = (input: ReactTestInstance, key: string) => {
   });
 };
 
-const balanceLines = (node: ReactTestInstance) =>
-  node.findAll((child) => child.type === 'div' && child.props['data-balance-tone'] !== undefined);
-
-const pauseGlyphs = (node: ReactTestInstance) =>
-  node.findAll((child) => child.props['data-balance-paused'] !== undefined);
-
 const getPriorityEditTrigger = (row: ReactTestInstance) => {
   const trigger = row
     .findAll((node) => node.type === 'button')
@@ -165,10 +123,6 @@ const openPriorityEditor = (renderer: ReactTestRenderer, rowIndex = 0) => {
 };
 
 describe('ProviderTable', () => {
-  beforeEach(() => {
-    for (const key of Object.keys(moneyViews)) delete moneyViews[key];
-    for (const key of Object.keys(officialViews)) delete officialViews[key];
-  });
 
   const codexConfigs: ProviderKeyConfig[] = [
     { apiKey: 'low-key', baseUrl: 'https://low.example.com/v1', priority: 1 },
@@ -228,7 +182,7 @@ describe('ProviderTable', () => {
     const headers = renderer.root.findAll(
       (node) => node.type === 'span' && node.props.role === 'columnheader'
     );
-    expect(headers).toHaveLength(9);
+    expect(headers).toHaveLength(8);
     expect(getText(renderer.root as unknown as ReactTestInstance)).not.toContain(
       'ai_providers.auto_start_stop'
     );
@@ -243,133 +197,11 @@ describe('ProviderTable', () => {
     act(() => renderer.unmount());
   });
 
-  it('marks an exhausted balance red with the pause glyph and keeps the manual switch independent', () => {
-    const rows = buildProviderRows({ ...emptyInput, openai: [
-      { name: 'native', baseUrl: 'https://api.deepseek.com', apiKeyEntries: [], nativeFunding: true, autoHeld: true, disabled: true },
-    ] });
-    moneyViews[rows[0].key] = moneyView(['USD', '0.00']);
-    const onToggle = vi.fn();
-    const renderer = renderTable(rows, { onToggle });
-    const [row] = getRows(renderer);
-
-    const [line] = balanceLines(row);
-    expect(line.props['data-balance-tone']).toBe('nonPositive');
-    expect(getText(line)).toBe('USD 0.00');
-    const glyphs = pauseGlyphs(row);
-    expect(glyphs).toHaveLength(1);
-    expect(glyphs[0].props['aria-label']).toBe('ai_providers.balance_exhausted_aria');
-
-    expect(
-      row.findAll((node) => node.type === 'button' && node.props['aria-pressed'] !== undefined)
-    ).toHaveLength(0);
-    const manual = row.findByType(ToggleSwitch);
-    expect(manual.props.checked).toBe(false);
-    toggleSwitch(manual, true);
-    expect(onToggle).toHaveBeenCalledWith(rows[0], true);
-    act(() => renderer.unmount());
-  });
-
-  it('shows a positive balance in green without the pause glyph', () => {
-    const rows = buildProviderRows({ ...emptyInput, openai: [
-      { name: 'positive', baseUrl: 'https://positive.example/v1', apiKeyEntries: [] },
-    ] });
-    moneyViews[rows[0].key] = moneyView(['USD', '12.5']);
+  it('has no paid balance column and keeps the manual switch', () => {
+    const rows = buildProviderRows({ ...emptyInput, codex: [{ apiKey: 'key' }] });
     const renderer = renderTable(rows);
-
-    const [row] = getRows(renderer);
-    const [line] = balanceLines(row);
-    expect(line.props['data-balance-tone']).toBe('positive');
-    expect(getText(line)).toBe('USD 12.50');
-    expect(pauseGlyphs(row)).toHaveLength(0);
-    act(() => renderer.unmount());
-  });
-
-  it('keeps a row without any known amount neutral', () => {
-    const rows = buildProviderRows({ ...emptyInput, codex: codexConfigs });
-    const renderer = renderTable(rows);
-
-    for (const row of getRows(renderer)) {
-      expect(balanceLines(row)).toHaveLength(0);
-      expect(pauseGlyphs(row)).toHaveLength(0);
-      const summary = row.findAll(
-        (node) =>
-          node.type === 'div' && node.props['aria-label'] === 'ai_providers.table_col_balance'
-      );
-      expect(summary).toHaveLength(1);
-      expect(getText(summary[0])).toBe('ai_providers.money_summary_amount_unknown');
-    }
-    act(() => renderer.unmount());
-  });
-
-  it('does not read an uncountable official balance as zero or positive', () => {
-    const rows = buildProviderRows({ ...emptyInput, openai: [
-      { name: 'unlimited', baseUrl: 'https://unlimited.example/v1', apiKeyEntries: [] },
-    ] });
-    officialViews[rows[0].key] = { text: 'unlimited' };
-    const renderer = renderTable(rows);
-
-    const [row] = getRows(renderer);
-    const [line] = balanceLines(row);
-    expect(line.props['data-balance-tone']).toBe('unknown');
-    expect(getText(line)).toBe('unlimited');
-    expect(pauseGlyphs(row)).toHaveLength(0);
-    act(() => renderer.unmount());
-  });
-
-  it('classifies the raw official amount instead of its rounded display text', () => {
-    const rows = buildProviderRows({ ...emptyInput, openai: [
-      { name: 'dust', baseUrl: 'https://dust.example/v1', apiKeyEntries: [] },
-    ] });
-    officialViews[rows[0].key] = { text: 'USD 0.00', amount: '0.004' };
-    const renderer = renderTable(rows);
-
-    const [row] = getRows(renderer);
-    const [line] = balanceLines(row);
-    expect(line.props['data-balance-tone']).toBe('positive');
-    expect(getText(line)).toBe('USD 0.00');
-    expect(pauseGlyphs(row)).toHaveLength(0);
-    act(() => renderer.unmount());
-  });
-
-  it('colours each funding amount by its own sign and pauses none while one is positive', () => {
-    const rows = buildProviderRows({ ...emptyInput, openai: [
-      { name: 'mixed', baseUrl: 'https://mixed.example/v1', apiKeyEntries: [] },
-    ] });
-    moneyViews[rows[0].key] = moneyView(['USD', '0'], ['CNY', '8.12']);
-    const renderer = renderTable(rows);
-
-    const [row] = getRows(renderer);
-    const lines = balanceLines(row);
-    expect(lines).toHaveLength(2);
-    expect(lines.map((line) => line.props['data-balance-tone'])).toEqual([
-      'nonPositive',
-      'positive',
-    ]);
-    expect(getText(lines[0])).toBe('USD 0.00');
-    expect(getText(lines[1])).toBe('CNY 8.12');
-    expect(pauseGlyphs(row)).toHaveLength(0);
-    act(() => renderer.unmount());
-  });
-
-  it('shows the only pause glyph after the amounts when none is positive', () => {
-    const rows = buildProviderRows({ ...emptyInput, openai: [
-      { name: 'exhausted', baseUrl: 'https://exhausted.example/v1', apiKeyEntries: [] },
-    ] });
-    moneyViews[rows[0].key] = moneyView(['USD', '0'], ['CNY', '-2.5']);
-    const renderer = renderTable(rows);
-
-    const [row] = getRows(renderer);
-    const lines = balanceLines(row);
-    expect(lines).toHaveLength(2);
-    expect(lines.map((line) => line.props['data-balance-tone'])).toEqual([
-      'nonPositive',
-      'nonPositive',
-    ]);
-    expect(getText(lines[0])).toBe('USD 0.00');
-    expect(getText(lines[1])).toBe('CNY -2.50');
-    const glyphs = pauseGlyphs(row);
-    expect(glyphs).toHaveLength(1);
-    expect(glyphs[0].props['aria-label']).toBe('ai_providers.balance_exhausted_aria');
+    expect(getText(renderer.root)).not.toContain('ai_providers.table_col_balance');
+    expect(getRows(renderer)[0].findAllByType(ToggleSwitch)).toHaveLength(1);
     act(() => renderer.unmount());
   });
 

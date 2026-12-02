@@ -19,7 +19,7 @@ type RuntimeControls struct {
 	QuotaFetchedAtMs       int64             `json:"quotaFetchedAtMs"`
 	AutoStartStopEnabled   bool              `json:"autoStartStopEnabled"`
 	AutoStartStopIDs       []string          `json:"autoStartStopIds"`
-	BalanceTexts           map[string]string `json:"balanceTexts"`
+	BalanceTexts           map[string]string `json:"balanceTexts,omitempty"`
 }
 
 func DefaultRuntimeControls() RuntimeControls {
@@ -53,6 +53,18 @@ func SaveRuntimeControls(ctx context.Context, db *sql.DB, controls RuntimeContro
 		return err
 	}
 	_, err = db.ExecContext(ctx, "insert into settings(key,value,updated_at_ms) values(?,?,?) on conflict(key) do update set value=excluded.value,updated_at_ms=excluded.updated_at_ms", runtimeControlsKey, string(raw), time.Now().UnixMilli())
+	return err
+}
+
+// SaveQuotaRuntimeControls updates active controls without exposing or replacing retired fields.
+func SaveQuotaRuntimeControls(ctx context.Context, db *sql.DB, controls RuntimeControls) error {
+	controls = normalizeRuntimeControls(controls)
+	controls.BalanceTexts = nil
+	raw, err := json.Marshal(controls)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "insert into settings(key,value,updated_at_ms) values(?,?,?) on conflict(key) do update set value=json_patch(settings.value,excluded.value),updated_at_ms=excluded.updated_at_ms", runtimeControlsKey, string(raw), time.Now().UnixMilli())
 	return err
 }
 

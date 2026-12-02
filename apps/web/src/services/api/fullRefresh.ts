@@ -1,5 +1,4 @@
 import type { ResourceScope, ResourceTarget } from './usageService';
-import type { BalanceObservation } from './officialBalance';
 import type { CredentialQuotaObservation } from './credentialQuota';
 
 export interface RefreshSource {
@@ -8,7 +7,6 @@ export interface RefreshSource {
   request: {
     kind: string;
     credential?: { auth_index: string; [key: string]: unknown };
-    official?: { [key: string]: unknown };
   };
   targets: ResourceTarget[];
   authIndex?: string;
@@ -19,8 +17,8 @@ export interface RefreshSource {
   state: string;
   reason?: string;
   stale: boolean;
-  attempt?: BalanceObservation & Partial<CredentialQuotaObservation>;
-  lastSuccess?: BalanceObservation & Partial<CredentialQuotaObservation>;
+  attempt?: CredentialQuotaObservation;
+  lastSuccess?: CredentialQuotaObservation;
 }
 export interface CredentialRefreshBinding {
   scope: ResourceScope;

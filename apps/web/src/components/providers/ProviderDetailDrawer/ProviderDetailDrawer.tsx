@@ -1,6 +1,3 @@
-import { OfficialBalancePanel } from '../OfficialBalancePanel';
-import type { OfficialBalancePanelProps } from '../OfficialBalancePanel';
-import type { OfficialBalanceAdapter } from '@/services/api/officialBalance';
 import type { ProviderAutoState } from '@/services/api/providerAutoState';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
@@ -28,10 +25,8 @@ import {
 
 interface ProviderDetailDrawerProps {
   /** credential hides balance copy; balance keeps only the balance panel. */
-  content?: 'all' | 'credential' | 'balance';
   /** Read-only Core auto start/stop projection for this provider, if any. */
   autoState?: ProviderAutoState | null;
-  officialBalance?: OfficialBalancePanelProps;
   row: ProviderRow | null;
   open: boolean;
   usageByProvider: ProviderRecentUsageMap;
@@ -63,9 +58,7 @@ function FieldRow({ label, value }: FieldRowProps) {
 }
 
 export function ProviderDetailDrawer({
-  content = 'all',
   autoState,
-  officialBalance,
   row,
   open,
   usageByProvider,
@@ -278,57 +271,13 @@ export function ProviderDetailDrawer({
   const renderBody = () => {
     if (!row) return null;
 
-    // Protocol availability only; durable identity still comes from the verified
-    // issued binding, never this hostname or a provider label.
-    let balanceSupported = false;
-    let compatibleCandidate = false;
-    let balanceAdapter: OfficialBalanceAdapter = 'deepseek';
-    try {
-      const endpoint = new URL(row.baseUrl);
-      balanceSupported =
-        endpoint.protocol === 'https:' &&
-        ['api.deepseek.com', 'api.deepinfra.com', 'wawapii.com', 'api.layso.ai'].includes(
-          endpoint.hostname
-        );
-      if (endpoint.hostname === 'api.deepinfra.com') balanceAdapter = 'deepinfra';
-      if (endpoint.hostname === 'wawapii.com') balanceAdapter = 'openai-compat-usage-v1';
-      // Core stores Layso as https://api.layso.ai[/v1]; billing page stays layso.ai.
-      if (endpoint.hostname === 'api.layso.ai') balanceAdapter = 'layso_billing_web_v1';
-      // Current candidates expose a MANUAL contract editor only. No protocol, endpoint,
-      // account, permission or quota conversion is inferred from this domain.
-      compatibleCandidate =
-        endpoint.protocol === 'https:' &&
-        [
-          'api.liangrekui.com',
-          'api-top.com',
-          'ark.cn-beijing.volces.com',
-          'dashscope.aliyuncs.com',
-          'token-plan.cn-beijing.maas.aliyuncs.com',
-          // bare layso.ai remains a manual candidate; api.layso.ai is balanceSupported above
-          'layso.ai',
-        ].includes(endpoint.hostname);
-    } catch {
-      /* Unknown protocols remain explicitly unsupported. */
-    }
     const headerEntries = Object.entries(row.raw.headers ?? {});
     const models = row.raw.models ?? [];
     const excludedModels =
       row.kind === 'openai' ? [] : stripDisableAllModelsRule(row.raw.excludedModels);
 
-    const showBalance = content !== 'credential';
-    const showCredential = content !== 'balance';
     return (
       <>
-        {open && showBalance && officialBalance && (
-          <OfficialBalancePanel
-            {...officialBalance}
-            balanceDrawer={content === 'balance'}
-            supported={content === 'balance' || balanceSupported || compatibleCandidate}
-            compatibleCandidate={compatibleCandidate}
-            adapter={balanceAdapter}
-          />
-        )}
-        {showCredential && (
         <section className={styles.section}>
           {!row.enabled && (
             <div className={styles.disabledBadge}>{t('ai_providers.config_disabled_badge')}</div>
@@ -352,14 +301,13 @@ export function ProviderDetailDrawer({
             <FieldRow label={t('ai_providers.openai_test_model')} value={row.raw.testModel} />
           )}
         </section>
-        )}
 
-        {showCredential && renderAutoStateMembers()}
-        {showCredential && renderQuickSwitches()}
-        {showCredential && renderCloak()}
-        {showCredential && renderOpenAIKeys()}
+        {renderAutoStateMembers()}
+        {renderQuickSwitches()}
+        {renderCloak()}
+        {renderOpenAIKeys()}
 
-        {showCredential && headerEntries.length > 0 && (
+        {headerEntries.length > 0 && (
           <section className={styles.section}>
             <h4 className={styles.sectionTitle}>{t('ai_providers.detail_section_headers')}</h4>
             <div className={styles.badgeList}>
@@ -372,7 +320,7 @@ export function ProviderDetailDrawer({
           </section>
         )}
 
-        {showCredential && models.length > 0 && (
+        {models.length > 0 && (
           <section className={styles.section}>
             <h4 className={styles.sectionTitle}>
               {t('ai_providers.table_col_models')}: {models.length}
@@ -390,7 +338,7 @@ export function ProviderDetailDrawer({
           </section>
         )}
 
-        {showCredential && excludedModels.length > 0 && (
+        {excludedModels.length > 0 && (
           <section className={styles.section}>
             <h4 className={styles.sectionTitle}>
               {t('ai_providers.excluded_models_count', { count: excludedModels.length })}
@@ -405,7 +353,7 @@ export function ProviderDetailDrawer({
           </section>
         )}
 
-        {showCredential && (
+        {(
         <section className={styles.section}>
           <h4 className={styles.sectionTitle}>{t('ai_providers.table_col_recent')}</h4>
           {row.usageStatsCoverage === 'unavailable' ? (
@@ -453,7 +401,7 @@ export function ProviderDetailDrawer({
         ) : null
       }
       footer={
-        row && content !== 'balance' ? (
+        row ? (
           <>
             <div className={styles.footerToggle}>
               <ToggleSwitch

@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -46,11 +45,6 @@ import { configApi, providersApi } from '@/services/api';
 import { apiClient } from '@/services/api/client';
 import type { ProviderMutationScope } from '@/services/api/providers';
 import { readListPageSize, writeListPageSize } from '@/utils/listPageSize';
-import { loadRuntimeControls, runtimeBalancesReady, subscribeRuntimeControls } from '@/utils/quota/runtimeControls';
-import {
-  getProviderPolicyMigration,
-  type ProviderPolicyMigrationStatus,
-} from '@/services/api/providerPolicy';
 import {
   autoStateDigest,
   getProviderAutoState,
@@ -86,12 +80,12 @@ export function AiProvidersPage() {
   const { showNotification, showConfirmation } = useNotificationStore();
   const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
   const apiBase = useAuthStore((state) => state.apiBase);
-  const balanceManagementKey = useAuthStore((state) => state.managementKey);
+  const managementKey = useAuthStore((state) => state.managementKey);
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
   const connection = apiClient.captureConnection();
   const connectionScope = useMemo(
-    () => ({ apiBase, balanceManagementKey, connectionStatus, connection }),
-    [apiBase, balanceManagementKey, connectionStatus, connection]
+    () => ({ apiBase, managementKey, connectionStatus, connection }),
+    [apiBase, managementKey, connectionStatus, connection]
   );
   const pageTransitionLayer = usePageTransitionLayer();
   const isCurrentLayer = pageTransitionLayer ? pageTransitionLayer.status === 'current' : true;
@@ -129,41 +123,14 @@ export function AiProvidersPage() {
   const [finishedBootstrap, setFinishedBootstrap] = useState<typeof loadScope>(null);
   const hasSnapshot = configSnapshot?.scope === connectionScope;
   const loading = !hasSnapshot && finishedBootstrap !== connectionScope;
-  const balancesReady = useSyncExternalStore(subscribeRuntimeControls, runtimeBalancesReady, () => false);
   const [error, setError] = useState('');
-  const { status: resourceProtection, forProvider, refresh: refreshResourceProtection } =
+  const { status: resourceProtection, refresh: refreshResourceProtection } =
     useResourceProtection(
       { ...featureAvailability, checking: featureAvailability.checking || loading },
       hasSnapshot ? configSnapshot.config : null
     );
 
   const [geminiKeys, setGeminiKeys] = useState<GeminiKeyConfig[]>([]);
-  const [policyMigration, setPolicyMigration] = useState<ProviderPolicyMigrationStatus | null>(null);
-  useEffect(() => {
-    if (
-      !featureAvailability.managerServiceAvailable ||
-      !featureAvailability.managerServiceBase ||
-      !balanceManagementKey
-    ) {
-      setPolicyMigration(null);
-      return;
-    }
-    const controller = new AbortController();
-    void getProviderPolicyMigration(
-      featureAvailability.managerServiceBase,
-      balanceManagementKey,
-      controller.signal
-    )
-      .then(setPolicyMigration)
-      .catch(() => {
-        if (!controller.signal.aborted) setPolicyMigration(null);
-      });
-    return () => controller.abort();
-  }, [
-    featureAvailability.managerServiceAvailable,
-    featureAvailability.managerServiceBase,
-    balanceManagementKey,
-  ]);
   const [providerAutoStates, setProviderAutoStates] = useState<ProviderAutoStateMap>({});
   const [autoStateRefreshToken, setAutoStateRefreshToken] = useState(0);
   // Dedupe on the projected content, not on Core's revision: a changed gate
@@ -174,15 +141,15 @@ export function AiProvidersPage() {
     if (
       !featureAvailability.managerServiceAvailable ||
       !featureAvailability.managerServiceBase ||
-      !balanceManagementKey
+      !managementKey
     ) {
       return;
     }
-    const target = `${featureAvailability.managerServiceBase}\u0000${balanceManagementKey}`;
+    const target = `${featureAvailability.managerServiceBase}\u0000${managementKey}`;
     const controller = new AbortController();
     void getProviderAutoState(
       featureAvailability.managerServiceBase,
-      balanceManagementKey,
+      managementKey,
       controller.signal
     ).then((projection) => {
       if (!projection || controller.signal.aborted) return;
@@ -196,7 +163,7 @@ export function AiProvidersPage() {
   }, [
     featureAvailability.managerServiceAvailable,
     featureAvailability.managerServiceBase,
-    balanceManagementKey,
+    managementKey,
     autoStateRefreshToken,
   ]);
   const [interactionsKeys, setInteractionsKeys] = useState<GeminiKeyConfig[]>([]);
@@ -214,7 +181,7 @@ export function AiProvidersPage() {
       activeLoadScope.current === loadScope &&
       auth.connectionStatus === 'connected' &&
       auth.apiBase === loadScope.apiBase &&
-      auth.managementKey === loadScope.balanceManagementKey &&
+      auth.managementKey === loadScope.managementKey &&
       apiClient.isCurrentConnection(loadScope.connection)
     );
   }, [loadScope]);
@@ -251,7 +218,6 @@ export function AiProvidersPage() {
   const [sortOption, setSortOption] = useState<ProviderSortOption>('priority');
   const [sortDirection, setSortDirection] = useState<ProviderSortDirection>('desc');
   const [detailRowKey, setDetailRowKey] = useState<string | null>(null);
-  const [detailContent, setDetailContent] = useState<'credential' | 'balance'>('credential');
   const [healthCheckOpen, setHealthCheckOpen] = useState(false);
   const [editor, setEditor] = useState<{
     kind: ProviderKind;
@@ -362,7 +328,6 @@ export function AiProvidersPage() {
       lastLoadScope.current = loadScope;
       leftCurrentLayerRef.current = false;
       reloadAfterInterruption.current = false;
-      void loadRuntimeControls();
       void loadConfigs();
     } else if (reloadAfterInterruption.current || leftCurrentLayerRef.current) {
       reloadAfterInterruption.current = false;
@@ -1913,45 +1878,22 @@ export function AiProvidersPage() {
             healthCheckDisabled={visibleRows.length === 0}
           />
 
-          {policyMigration?.protectionHold && (
-            <div className="hint" role="status" aria-live="polite">
-              {t('ai_providers.policy_migration_hold', {
-                count: policyMigration.pendingCount,
-                reason: policyMigration.reason || 'migration_pending_rows',
-              })}
-            </div>
-          )}
           <Card>
             <ProviderTable
-              moneyStatus={{
-                base: featureAvailability.managerServiceBase,
-                managementKey: balanceManagementKey,
-                disabled: !featureAvailability.managerServiceAvailable,
-                bindingForRow: (row) => forProvider(row, rows).binding,
-                bindingsSettled: resourceProtection !== 'unknown',
-              }}
               resourceProtection={resourceProtection}
-              resourceProtectionForRow={(row) => forProvider(row, rows)}
-              rows={balancesReady ? pagedRows : []}
-              loading={loading || !balancesReady}
+              rows={pagedRows}
+              loading={loading}
               actionsDisabled={actionsDisabled}
               toggleDisabled={actionsDisabled}
               resolvedTheme={resolvedTheme}
               emptyState={emptyState}
-              onShowDetail={(row) => {
-                setDetailContent('credential');
-                setDetailRowKey(row.key);
-              }}
-              onShowBalance={(row) => {
-                setDetailContent('balance');
-                setDetailRowKey(row.key);
-              }}
+              onShowDetail={(row) => setDetailRowKey(row.key)}
               onEdit={handleRowEdit}
               onDelete={handleRowDelete}
               onToggle={handleRowToggle}
               onPriorityChange={handleRowPriorityChange}
             />
-            {balancesReady && visibleRows.length > 0 &&
+            {visibleRows.length > 0 &&
               (visibleRows.length > PROVIDER_TABLE_DEFAULT_PAGE_SIZE ||
                 pageSize !== PROVIDER_TABLE_DEFAULT_PAGE_SIZE) && (
                 <div className={styles.paginationBar}>
@@ -2005,9 +1947,7 @@ export function AiProvidersPage() {
       </div>
 
       <ProviderDetailDrawer
-        content={detailContent}
         autoState={detailAutoState}
-        officialBalance={{ base: featureAvailability.managerServiceBase, managementKey: balanceManagementKey, binding: detailRow ? forProvider(detailRow, rows).binding : undefined, disabled: !featureAvailability.managerServiceAvailable }}
         row={detailRow}
         open={detailRowKey !== null}
         usageByProvider={usageByProvider}

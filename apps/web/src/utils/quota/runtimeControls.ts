@@ -5,7 +5,6 @@ export interface RuntimeControls {
   quotaFetchedAtMs: number;
   autoStartStopEnabled: boolean;
   autoStartStopIds: string[];
-  balanceTexts: Record<string, string>;
 }
 
 const DEFAULTS: RuntimeControls = {
@@ -13,19 +12,14 @@ const DEFAULTS: RuntimeControls = {
   quotaFetchedAtMs: 0,
   autoStartStopEnabled: false,
   autoStartStopIds: [],
-  balanceTexts: {},
 };
 
 const SAFE_AUTO_ID =
   /^(gemini|interactions|codex|xai|meta|claude|vertex|openai):(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9]{1,6})$/;
 
-let current: RuntimeControls = { ...DEFAULTS, balanceTexts: {}, autoStartStopIds: [] };
+let current: RuntimeControls = { ...DEFAULTS, autoStartStopIds: [] };
 let loaded = false;
-let balanceLoadSettled = false;
 const listeners = new Set<() => void>();
-const BALANCE_CACHE_KEY = 'cpa.providerBalanceCache.v2';
-const BALANCE_TEXT_KEY =
-  /^(gemini|interactions|codex|xai|meta|claude|vertex|openai):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function clone(value: RuntimeControls): RuntimeControls {
   return {
@@ -33,7 +27,6 @@ function clone(value: RuntimeControls): RuntimeControls {
     quotaFetchedAtMs: value.quotaFetchedAtMs,
     autoStartStopEnabled: value.autoStartStopEnabled,
     autoStartStopIds: [...value.autoStartStopIds],
-    balanceTexts: { ...value.balanceTexts },
   };
 }
 
@@ -41,18 +34,12 @@ function sameIds(left: string[], right: string[]) {
   return left.length === right.length && left.every((id, index) => id === right[index]);
 }
 
-function sameTexts(left: Record<string, string>, right: Record<string, string>) {
-  const keys = Object.keys(left);
-  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
-}
-
 function sameControls(left: RuntimeControls, right: RuntimeControls) {
   return (
     left.quotaRefreshIntervalMs === right.quotaRefreshIntervalMs &&
     left.quotaFetchedAtMs === right.quotaFetchedAtMs &&
     left.autoStartStopEnabled === right.autoStartStopEnabled &&
-    sameIds(left.autoStartStopIds, right.autoStartStopIds) &&
-    sameTexts(left.balanceTexts, right.balanceTexts)
+    sameIds(left.autoStartStopIds, right.autoStartStopIds)
   );
 }
 
@@ -75,10 +62,6 @@ export function runtimeControlsLoaded(): boolean {
   return loaded;
 }
 
-export function runtimeBalancesReady(): boolean {
-  return loaded || balanceLoadSettled || Object.keys(current.balanceTexts).length > 0;
-}
-
 export function subscribeRuntimeControls(listener: () => void) {
   listeners.add(listener);
   return () => {
@@ -95,44 +78,6 @@ function publish(next: RuntimeControls) {
   if (sameControls(current, cloned)) return;
   current = cloned;
   notify();
-}
-
-function balanceCachePayload(value: RuntimeControls) {
-  const balanceTexts: Record<string, string> = {};
-  for (const [key, text] of Object.entries(value.balanceTexts)) {
-    if (!BALANCE_TEXT_KEY.test(key) || text.length === 0 || text.length > 80) continue;
-    balanceTexts[key] = text;
-  }
-  return { quotaFetchedAtMs: value.quotaFetchedAtMs, balanceTexts };
-}
-
-function readStoredBalanceCache(): Pick<RuntimeControls, 'quotaFetchedAtMs' | 'balanceTexts'> | null {
-  try {
-    if (typeof localStorage === 'undefined') return null;
-    const raw = localStorage.getItem(BALANCE_CACHE_KEY);
-    if (!raw) return null;
-    return balanceCachePayload(normalize(JSON.parse(raw) as Partial<RuntimeControls>));
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredBalanceCache(value: RuntimeControls) {
-  try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(BALANCE_CACHE_KEY, JSON.stringify(balanceCachePayload(value)));
-  } catch {
-    // The memory copy still paints this view.
-  }
-}
-
-const storedBalances = readStoredBalanceCache();
-if (storedBalances && (storedBalances.quotaFetchedAtMs > 0 || Object.keys(storedBalances.balanceTexts).length > 0)) {
-  current = {
-    ...current,
-    quotaFetchedAtMs: storedBalances.quotaFetchedAtMs,
-    balanceTexts: storedBalances.balanceTexts,
-  };
 }
 
 function normalize(value: Partial<RuntimeControls> | null | undefined): RuntimeControls {
@@ -152,8 +97,6 @@ function normalize(value: Partial<RuntimeControls> | null | undefined): RuntimeC
         ? value.autoStartStopIds.filter((id) => typeof id === 'string')
         : []
     ),
-    balanceTexts:
-      value?.balanceTexts && typeof value.balanceTexts === 'object' ? { ...value.balanceTexts } : {},
   };
 }
 
@@ -182,13 +125,11 @@ export function loadRuntimeControls(): Promise<RuntimeControls> {
       .then((controls) => {
         loaded = true;
         publish(controls);
-        writeStoredBalanceCache(readRuntimeControls());
         return readRuntimeControls();
       })
       .catch(() => readRuntimeControls())
       .finally(() => {
         pending = null;
-        balanceLoadSettled = true;
         notify();
       });
   }
@@ -204,7 +145,6 @@ export function writeRuntimeControls(next: RuntimeControls): Promise<void> {
       ...latest,
       ...next,
       quotaFetchedAtMs: Math.max(latest.quotaFetchedAtMs || 0, next.quotaFetchedAtMs || 0),
-      balanceTexts: { ...latest.balanceTexts, ...next.balanceTexts },
     });
     publish(normalized);
     loaded = true;
@@ -213,7 +153,6 @@ export function writeRuntimeControls(next: RuntimeControls): Promise<void> {
     } catch {
       publish(normalized);
     }
-    writeStoredBalanceCache(readRuntimeControls());
   });
   pendingWrite = task.then(
     () => undefined,
@@ -224,7 +163,6 @@ export function writeRuntimeControls(next: RuntimeControls): Promise<void> {
 
 export function setRuntimeControlsForTests(next: Partial<RuntimeControls>) {
   loaded = true;
-  balanceLoadSettled = true;
   pending = null;
   publish(normalize({ ...DEFAULTS, ...next }));
 }

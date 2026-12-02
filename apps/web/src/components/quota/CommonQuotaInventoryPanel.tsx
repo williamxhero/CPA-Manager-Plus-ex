@@ -1,5 +1,4 @@
 import { Button } from '@/components/ui/Button';
-import { formatBalanceAmount } from '@/utils/quota/formatBalanceAmount';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -101,7 +100,7 @@ export function CommonQuotaInventoryPanel({
         </p>
       )}
       {data?.error && <p role="alert">{data.error}</p>}
-      {data?.inventory?.sources.map((s) => (
+      {data?.inventory?.sources.filter((s) => s.request.kind !== 'official_balance').map((s) => (
         <div key={s.id || JSON.stringify(s.targets)}>
           <strong>
             {s.request.kind} · {s.id}
@@ -112,19 +111,7 @@ export function CommonQuotaInventoryPanel({
           </p>
           {s.lastSuccess ? (
             <p>
-              {s.lastSuccess.semantic ??
-                (s.request.kind === 'credential_quota'
-                  ? 'credential_windows'
-                  : 'unknown_semantic')}{' '}
-              ·{' '}
-              {s.lastSuccess.nativeQuota
-                ? `${s.lastSuccess.nativeQuota.unit} ${s.lastSuccess.nativeQuota.state} ${s.lastSuccess.nativeQuota.remaining ?? 'unknown'}`
-                : `${s.lastSuccess.currency ?? ''} ${
-                    typeof s.lastSuccess.amountDecimal === 'string'
-                      ? (formatBalanceAmount(s.lastSuccess.amountDecimal) ?? 'unknown')
-                      : 'unknown'
-                  }`}{' '}
-              ·{' '}
+              {t('credential_policy.inventory_title')} ·{' '}
               {typeof s.lastSuccess.observedAtMs === 'number' &&
               s.lastSuccess.observedAtMs > 0 &&
               Number.isFinite(s.lastSuccess.observedAtMs) &&

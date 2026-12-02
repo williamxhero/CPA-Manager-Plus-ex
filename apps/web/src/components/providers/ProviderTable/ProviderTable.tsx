@@ -21,12 +21,6 @@ import type {
   ResourceProtectionCapability,
   ResourceProtectionEvidence,
 } from '@/features/resourceProtection/resourceProtection';
-import { ProviderMoneySummary } from '../ProviderMoneySummary';
-import {
-  useProviderMoneySummaries,
-  type ProviderMoneyStatusConfig,
-} from '../useProviderMoneySummaries';
-import { useOfficialBalanceList } from '../useOfficialBalanceList';
 import { ProviderStatusBar } from '../ProviderStatusBar';
 import { getProviderKindIcon, PROVIDER_KIND_LABELS } from './kindMeta';
 import type { ProviderRow } from './rowData';
@@ -34,7 +28,6 @@ import styles from './ProviderTable.module.scss';
 
 interface ProviderTableProps {
   rows: ProviderRow[];
-  moneyStatus?: ProviderMoneyStatusConfig;
   resourceProtection?: ResourceProtectionCapability;
   resourceProtectionForRow?: (row: ProviderRow) => ResourceProtectionEvidence;
   loading: boolean;
@@ -43,7 +36,6 @@ interface ProviderTableProps {
   resolvedTheme: string;
   emptyState: ReactNode;
   onShowDetail: (row: ProviderRow) => void;
-  onShowBalance?: (row: ProviderRow) => void;
   onEdit: (row: ProviderRow) => void;
   onDelete: (row: ProviderRow) => void;
   onToggle: (row: ProviderRow, enabled: boolean) => void;
@@ -168,29 +160,22 @@ function PriorityControl({ row, disabled, editLabel, onPriorityChange }: Priorit
 
 export function ProviderTable({
   rows,
-  moneyStatus,
-  resourceProtectionForRow,
   loading,
   actionsDisabled,
   toggleDisabled,
   resolvedTheme,
   emptyState,
   onShowDetail,
-  onShowBalance,
   onEdit,
   onDelete,
   onToggle,
   onPriorityChange,
 }: ProviderTableProps) {
   const { t } = useTranslation();
-  const money = useProviderMoneySummaries(rows, moneyStatus);
-  const officialBalances = useOfficialBalanceList(rows, moneyStatus);
   // Only the evidence itself may say a row has no host-signed binding. The probe stays
   // `unknown` until it settles and `unavailable` / `unsupported_mode` speak about the
   // capability, not about this row, so those keep the existing placeholder instead of
   // claiming the row is unbound.
-  const isUnbound = (row: ProviderRow) => resourceProtectionForRow?.(row).status === 'unbound';
-  // Rounded balance text is display-only. Core alone owns funding holds.
   if (loading && rows.length === 0) {
     return <div className="hint">{t('common.loading')}</div>;
   }
@@ -212,7 +197,6 @@ export function ProviderTable({
       <div className={`${styles.headerRow}`} role="row">
         <span role="columnheader">{t('ai_providers.table_col_type')}</span>
         <span role="columnheader">{t('ai_providers.table_col_identity')}</span>
-        <span role="columnheader">{t('ai_providers.table_col_balance')}</span>
         <span role="columnheader">{t('common.base_url')}</span>
         <span role="columnheader" className={styles.cellModelsHeader}>
           {t('ai_providers.table_col_models')}
@@ -269,21 +253,6 @@ export function ProviderTable({
                   </span>
                 )}
               </div>
-            </div>
-
-            <div
-              className={styles.cellBalance}
-              role="cell"
-              onClick={(event) => {
-                event.stopPropagation();
-                (onShowBalance ?? onShowDetail)(row);
-              }}
-            >
-              <ProviderMoneySummary
-                view={money[row.key]}
-                official={officialBalances[row.key]}
-                unbound={isUnbound(row)}
-              />
             </div>
 
             <div className={styles.cellUrl} role="cell" title={row.baseUrl || undefined}>

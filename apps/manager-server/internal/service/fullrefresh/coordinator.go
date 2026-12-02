@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/balance"
 	cq "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/credentialquota"
-	ob "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/officialbalance"
 	rc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/resourcecapability"
 	"reflect"
 	"sort"
@@ -158,7 +157,6 @@ func (s *Service) StartRound(ctx context.Context, purpose Purpose) (Progress, er
 		}
 		return p.Items[i].ID < p.Items[j].ID
 	})
-	planWallets(p)
 	recount(p)
 	if err = s.save(ctx, p); err != nil {
 		return Progress{}, err
@@ -185,7 +183,7 @@ func requestSame(a, b SourceRequest) bool {
 	return false
 }
 func (s *Service) StartSingleSource(ctx context.Context, request SourceRequest, purpose Purpose) (Progress, error) {
-	if !validPurpose(purpose) {
+	if !validPurpose(purpose) || request.Kind != Credential || request.Credential == nil || request.Official != nil {
 		return Progress{}, ErrInput
 	}
 	inv, err := s.Inventory(ctx)
@@ -222,18 +220,6 @@ rounds:
 		for i := range p.Items {
 			if requestSame(p.Items[i].Request, request) {
 				item := &p.Items[i]
-				if request.Kind == Official && item.JobID != "" && canRetireItem(p, item) {
-					job, err := s.Official.Job(ctx, item.JobID)
-					if err != nil {
-						return Progress{}, ErrInput
-					}
-					if job.State != "running" {
-						if job.State == "complete" && job.Status != nil && job.Status.Attempt != nil && job.Status.Attempt.QueryID == job.ID {
-							s.finishItemLocked(p, item, job.Status.Attempt, job.Status.LastSuccess, job.Status.Stale)
-						}
-						continue rounds
-					}
-				}
 				if request.Credential != nil && p.Items[i].JobID != "" {
 					job, e := s.Credential.Job(ctx, p.Items[i].JobID)
 					if e != nil || request.Credential.Version != job.RequestedVersion && request.Credential.Version != job.Query.Version {
@@ -254,7 +240,6 @@ rounds:
 				if p.Items[i].Outcome == "not_due" {
 					p.Items[i].Outcome = "queued"
 					item.resetRequiredFromMS = requiredFrom
-					planWallets(p)
 					recount(p)
 				}
 				if requiredFrom == 0 {
@@ -278,14 +263,6 @@ rounds:
 	}
 	p := &Progress{ID: uuid.NewString(), Purpose: purpose, Scope: inv.Scope, State: "running", StartedAtMS: time.Now().UnixMilli(), ResourceCount: len(source.Targets), Items: []Item{{SourceStatus: source, Outcome: "queued", resetRequiredFromMS: requiredFrom, refreshModels: refreshModels}}}
 	p.QueueDeadlineMS = s.budget.Now().Add(2*time.Minute + 15*time.Second).UnixMilli()
-	if source.WalletProof != nil {
-		for _, member := range inv.Sources {
-			if member.ID != source.ID && member.WalletProof != nil && member.WalletProof.GroupID == source.WalletProof.GroupID {
-				p.Items = append(p.Items, Item{SourceStatus: member, Outcome: "waiting_shared", SharedFromID: source.ID})
-				p.ResourceCount += len(member.Targets)
-			}
-		}
-	}
 	if !source.QueryCapable {
 		p.Items[0].Outcome = "not_queried"
 		p.State = "partial"
@@ -326,7 +303,20 @@ func (s *Service) GetProgress(ctx context.Context, id string) (Progress, error) 
 			return Progress{}, err
 		}
 	}
+	filterCredentialProgress(&p)
 	return p, nil
+}
+
+// Retired observations remain in the database, not in the active API projection.
+func filterCredentialProgress(p *Progress) {
+	items := p.Items[:0]
+	for _, item := range p.Items {
+		if item.Request.Kind != Official {
+			items = append(items, item)
+		}
+	}
+	p.Items = items
+	recount(p)
 }
 func recount(p *Progress) {
 	p.NotDue = 0
@@ -401,12 +391,6 @@ func (s *Service) sweep() {
 		admitted := 0
 		for i := range p.Items {
 			item := &p.Items[i]
-			if item.Outcome == "waiting_shared" {
-				s.settleShared(ctx, p, item)
-				if item.Outcome == "shared_wallet" {
-					s.markAdmitted(ctx, p, item)
-				}
-			}
 			if item.Outcome == "queued" && time.Now().UnixMilli() < item.AdmissionNotBeforeMS {
 				continue
 			}
@@ -439,7 +423,7 @@ func (s *Service) sweep() {
 					}
 				}
 				accepted, err := s.admit(ctx, item, admitted < 4 && !covered)
-				if errors.Is(err, ob.ErrBusy) || errors.Is(err, cq.ErrBusy) {
+				if errors.Is(err, cq.ErrBusy) {
 					admitted = 4
 					continue
 				}
@@ -505,16 +489,6 @@ func (s *Service) poll(ctx context.Context, item *Item) {
 	var state string
 	var err error
 	switch item.Request.Kind {
-	case Official:
-		var job ob.Job
-		job, err = s.Official.Job(ctx, item.JobID)
-		state = job.State
-		if err == nil && job.Status != nil {
-			item.Attempt = job.Status.Attempt
-			item.LastSuccess = job.Status.LastSuccess
-			item.Stale = job.Status.Stale
-		}
-
 	case Credential:
 		var job cq.Job
 		job, err = s.Credential.Job(ctx, item.JobID)
@@ -606,7 +580,6 @@ func (s *Service) Subscribe(observer Observer) {
 	s.observers = append(s.observers, observer)
 }
 func (s *Service) notify(event CompletedObservation) {
-	event.WalletMembers = s.walletNotificationMembers(s.ctx, event)
 	s.mu.Lock()
 	event.Purpose = s.purposes[event.AttemptID]
 	if event.Purpose == "" {
@@ -625,15 +598,6 @@ func (s *Service) notify(event CompletedObservation) {
 		observer(ctx, event)
 	}
 }
-func (s *Service) completedOfficial(job ob.Job, status ob.Status) {
-	if job.State != "complete" || status.Attempt == nil || status.Attempt.QueryID != job.ID {
-		return
-	}
-	q := ob.Query{Binding: job.Binding, Version: job.Version}
-	s.creditCompletedSource(SourceRequest{Kind: Official, Official: &q})
-	s.finishManual(job.ID, status.Attempt, status.LastSuccess, status.Stale)
-	s.notify(CompletedObservation{Source: SourceRequest{Kind: Official, Official: &q}, AttemptID: job.ID, Official: &status})
-}
 func (s *Service) completedCredential(job cq.Job, status cq.Status) {
 	if job.State != "complete" || status.Attempt == nil || status.Attempt.QueryID != job.ID {
 		return
@@ -646,23 +610,6 @@ func (s *Service) completedCredential(job cq.Job, status cq.Status) {
 
 func (s *Service) admit(ctx context.Context, item *Item, canStart bool) (bool, error) {
 	switch item.Request.Kind {
-	case Official:
-		job, joined, err := s.Official.TryJoin(ctx, *item.Request.Official)
-		if err != nil {
-			return false, err
-		}
-		if !joined {
-			if !canStart {
-				return false, nil
-			}
-			job, err = s.Official.Start(ctx, *item.Request.Official)
-		}
-		if err != nil {
-			return false, err
-		}
-		item.JobID = job.ID
-		item.Joined = item.Joined || job.Joined
-		return true, nil
 	case Credential:
 		job, joined, err := s.Credential.TryJoin(ctx, *item.Request.Credential)
 		if err != nil {
@@ -745,7 +692,6 @@ func (s *Service) joinRoundLocked(ctx context.Context, p *Progress, purpose Purp
 				p.Items[i].ExplicitRefresh = true
 			}
 		}
-		planWallets(p)
 		recount(p)
 	}
 	_ = s.save(ctx, p)

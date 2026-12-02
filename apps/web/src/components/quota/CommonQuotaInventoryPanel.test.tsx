@@ -147,7 +147,7 @@ it.each(['failure', 'empty'])(
     }
   }
 );
-it('separates native selected-key quota from wallet money and keeps unavailable unknown, not zero', async () => {
+it('does not display paid observations from an older Manager', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () =>
@@ -189,10 +189,10 @@ it('separates native selected-key quota from wallet money and keeps unavailable 
     r = create(<CommonQuotaInventoryPanel base="http://fixture" managementKey="test" />);
   });
   const text = JSON.stringify(r.toJSON());
-  expect(text).toContain('123');
-  expect(text).toContain('key_remaining');
-  expect(text).toContain('-2.50');
-  expect(text).toContain('account_wallet');
+  expect(text).not.toContain('123');
+  expect(text).not.toContain('key_remaining');
+  expect(text).not.toContain('-2.50');
+  expect(text).not.toContain('account_wallet');
   expect(text).toContain('unknown');
   expect(text).not.toContain('USD 0');
   await act(async () => r.unmount());

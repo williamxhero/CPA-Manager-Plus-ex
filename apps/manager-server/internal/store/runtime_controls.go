@@ -13,3 +13,7 @@ func (s *Store) LoadRuntimeControls(ctx context.Context) (setting.RuntimeControl
 func (s *Store) SaveRuntimeControls(ctx context.Context, controls setting.RuntimeControls) error {
 	return setting.SaveRuntimeControls(ctx, s.db, controls)
 }
+
+func (s *Store) SaveQuotaRuntimeControls(ctx context.Context, controls setting.RuntimeControls) error {
+	return setting.SaveQuotaRuntimeControls(ctx, s.db, controls)
+}

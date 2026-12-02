@@ -17,11 +17,8 @@ type Handler struct{ App *app.Context }
 
 func (h *Handler) load(ctx context.Context) (setting.RuntimeControls, error) {
 	controls, err := h.App.Store.LoadRuntimeControls(ctx)
-	if err != nil || h.App.OfficialBalanceService == nil {
-		return controls, err
-	}
-	h.App.OfficialBalanceService.RestoreCachedBalances(ctx, controls.BalanceTexts)
-	return controls, nil
+	controls.BalanceTexts = nil
+	return controls, err
 }
 
 func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +50,8 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 			response.JSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_runtime_controls"})
 			return
 		}
-		if err := h.App.Store.SaveRuntimeControls(ctx, controls); err != nil {
+		// Ignore retired balance input and retain the persisted value.
+		if err := h.App.Store.SaveQuotaRuntimeControls(ctx, controls); err != nil {
 			response.JSON(w, http.StatusServiceUnavailable, map[string]string{"error": "runtime_controls_unavailable"})
 			return
 		}

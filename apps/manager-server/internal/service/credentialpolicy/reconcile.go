@@ -92,6 +92,10 @@ func (s *Service) reconcileOne(ctx context.Context, record store.CredentialPolic
 	if json.Unmarshal([]byte(record.Body), &desired) != nil || desired.Operation.OpID != record.ID || desired.Operation.Owner != record.Owner || SubjectID(desired.Source) != record.SubjectID || desired.Operation.Model != "" {
 		return save("invalid_pending_intent")
 	}
+	if desired.Evidence.AssociationCaptureID != "" {
+		// Keep historical evidence and any existing Core hold; do not replay it.
+		return s.Store.CompleteCredentialPolicyOperation(ctx, record.ID, record.Revision, "conflict", "", "paid_access_observation_retired", lease, s.now().UnixMilli())
+	}
 	if parsed, err := uuid.Parse(record.ID); err != nil || parsed.Version() != 4 {
 		return s.Store.CompleteCredentialPolicyOperation(ctx, record.ID, record.Revision, "conflict", "", "gate_operation_id_unsupported", lease, s.now().UnixMilli())
 	}

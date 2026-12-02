@@ -38,7 +38,6 @@ const mocks = vi.hoisted(() => ({
     managerServiceBase: '',
   },
   getProviderAutoState: vi.fn(),
-  getProviderPolicyMigration: vi.fn(async () => null),
   providerDetailAutoStates: [] as Array<ProviderAutoState | null | undefined>,
 }));
 
@@ -54,10 +53,6 @@ vi.mock('@/services/api/providerAutoState', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/api/providerAutoState')>();
   return { ...actual, getProviderAutoState: mocks.getProviderAutoState };
 });
-
-vi.mock('@/services/api/providerPolicy', () => ({
-  getProviderPolicyMigration: mocks.getProviderPolicyMigration,
-}));
 
 vi.mock('@/features/resourceProtection/resourceProtection', () => ({
   useResourceProtection: () => ({
@@ -739,7 +734,6 @@ describe('AiProvidersPage automatic start/stop projection', () => {
       managerServiceBase: 'http://manager.example',
     };
     mocks.getProviderAutoState.mockResolvedValue(null);
-    mocks.getProviderPolicyMigration.mockResolvedValue(null);
     mocks.config = {
       geminiApiKeys: [],
       interactionsApiKeys: [],
