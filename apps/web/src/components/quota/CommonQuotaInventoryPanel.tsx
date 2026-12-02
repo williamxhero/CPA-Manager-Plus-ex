@@ -111,7 +111,15 @@ export function CommonQuotaInventoryPanel({
           </p>
           {s.lastSuccess ? (
             <p>
-              {t('credential_policy.inventory_title')} ·{' '}
+              {s.lastSuccess.semantic ??
+                (s.request.kind === 'credential_quota'
+                  ? 'credential_windows'
+                  : 'unknown_semantic')}{' '}
+              ·{' '}
+              {s.lastSuccess.nativeQuota
+                ? `${s.lastSuccess.nativeQuota.unit} ${s.lastSuccess.nativeQuota.state} ${s.lastSuccess.nativeQuota.remaining ?? 'unknown'}`
+                : 'unknown'}{' '}
+              ·{' '}
               {typeof s.lastSuccess.observedAtMs === 'number' &&
               s.lastSuccess.observedAtMs > 0 &&
               Number.isFinite(s.lastSuccess.observedAtMs) &&

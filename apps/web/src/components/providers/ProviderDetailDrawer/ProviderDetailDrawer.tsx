@@ -24,8 +24,7 @@ import {
 } from '../autoStatePresentation';
 
 interface ProviderDetailDrawerProps {
-  /** credential hides balance copy; balance keeps only the balance panel. */
-  /** Read-only Core auto start/stop projection for this provider, if any. */
+  /** Read-only credential auto start/stop projection for this provider, if any. */
   autoState?: ProviderAutoState | null;
   row: ProviderRow | null;
   open: boolean;

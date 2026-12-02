@@ -22,16 +22,16 @@ export const PROVIDER_STATUS_CONSUMERS: readonly ProviderStatusConsumer[] = [
   {
     id: 'provider-table',
     surface: 'Provider table / narrow cards',
-    path: 'ProviderTable.tsx + ProviderMoneySummary',
+    path: 'ProviderTable.tsx',
     evidence: 'current_policy',
-    notes: 'Name-leading auto marker + money summary; manual config toggle stays in its own cell',
+    notes: 'Name-leading auto marker only; paid balance and money controls are retired',
   },
   {
     id: 'provider-detail',
     surface: 'Provider detail drawer',
     path: 'ProviderDetailDrawer.tsx',
     evidence: 'current_policy',
-    notes: 'Read-only money text only; no provider money policy controls',
+    notes: 'Policy state only; no paid balance text or provider money controls',
   },
   {
     id: 'health-check',
@@ -68,13 +68,6 @@ export const PROVIDER_STATUS_CONSUMERS: readonly ProviderStatusConsumer[] = [
     path: 'monitoring/model/*Inspection*',
     evidence: 'historical_probe',
     notes: 'One-shot probe recommendations; not applied policy proof',
-  },
-  {
-    id: 'official-balance',
-    surface: 'Official balance panel',
-    path: 'OfficialBalancePanel*.tsx',
-    evidence: 'observation_only',
-    notes: 'Funding observation adapters; must not invent pause',
   },
   {
     id: 'resource-protection',

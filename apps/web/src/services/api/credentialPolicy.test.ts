@@ -183,3 +183,15 @@ it('preserves a safe backend conflict reason without leaking raw errors or attem
   });
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+
+it('preserves the retired paid-observation reason as a safe code', async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      new Response(JSON.stringify({ error: 'paid_access_observation_retired' }), { status: 409 })
+    );
+  vi.stubGlobal('fetch', fetcher);
+  await expect(
+    getCredentialPolicy('http://manager.invalid', 'panel-key', 'a')
+  ).rejects.toMatchObject({ code: 'paid_access_observation_retired', status: 409 });
+});

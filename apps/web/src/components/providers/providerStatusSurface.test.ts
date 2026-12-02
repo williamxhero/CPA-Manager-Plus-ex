@@ -17,7 +17,6 @@ describe('providerStatusSurface registry (#84)', () => {
       'monitoring-filter',
       'monitoring-events',
       'inspection',
-      'official-balance',
       'resource-protection',
       'create-import',
     ]) {

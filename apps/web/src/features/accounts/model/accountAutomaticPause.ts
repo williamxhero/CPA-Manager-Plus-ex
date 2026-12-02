@@ -62,6 +62,7 @@ const REASON_LABEL_KEYS: Readonly<Record<string, string>> = {
   verified_selected_key_evidence_required:
     'accounts.auto_pause_reason_verified_selected_key_evidence_required',
   environment_locked_off: 'accounts.auto_pause_reason_environment_locked_off',
+  paid_access_observation_retired: 'accounts.auto_pause_reason_paid_access_observation_retired',
   [NO_POLICY_RECORD_REASON]: 'accounts.auto_pause_reason_no_policy_record',
   [PANEL_READ_FAILED_REASON]: 'accounts.auto_pause_reason_panel_read_failed',
   [PANEL_IDENTITY_UNAVAILABLE_REASON]: 'accounts.auto_pause_reason_panel_identity_unavailable',

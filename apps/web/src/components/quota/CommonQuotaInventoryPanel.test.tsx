@@ -147,7 +147,7 @@ it.each(['failure', 'empty'])(
     }
   }
 );
-it('does not display paid observations from an older Manager', async () => {
+it('shows native selected-key quota and never paid observations', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () =>
@@ -155,7 +155,7 @@ it('does not display paid observations from an older Manager', async () => {
         sources: [
           {
             id: 'key',
-            request: { kind: 'official_balance' },
+            request: { kind: 'credential_quota' },
             targets: [],
             state: 'ready',
             stale: false,
@@ -189,8 +189,8 @@ it('does not display paid observations from an older Manager', async () => {
     r = create(<CommonQuotaInventoryPanel base="http://fixture" managementKey="test" />);
   });
   const text = JSON.stringify(r.toJSON());
-  expect(text).not.toContain('123');
-  expect(text).not.toContain('key_remaining');
+  expect(text).toContain('key_remaining');
+  expect(text).toContain('newapi_quota finite 123');
   expect(text).not.toContain('-2.50');
   expect(text).not.toContain('account_wallet');
   expect(text).toContain('unknown');

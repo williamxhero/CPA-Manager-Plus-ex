@@ -1,6 +1,13 @@
 import type { ResourceScope, ResourceTarget } from './usageService';
 import type { CredentialQuotaObservation } from './credentialQuota';
 
+// Native quota evidence survives paid-ACCESS retirement. Paid amount/currency
+// fields are deliberately absent: the panel only shows native units.
+export interface NativeQuotaObservation {
+  semantic?: string;
+  nativeQuota?: { unit: string; state: string; remaining?: string; unlimited?: boolean };
+}
+
 export interface RefreshSource {
   id: string;
   queryCapable: boolean;
@@ -17,8 +24,8 @@ export interface RefreshSource {
   state: string;
   reason?: string;
   stale: boolean;
-  attempt?: CredentialQuotaObservation;
-  lastSuccess?: CredentialQuotaObservation;
+  attempt?: CredentialQuotaObservation & NativeQuotaObservation;
+  lastSuccess?: CredentialQuotaObservation & NativeQuotaObservation;
 }
 export interface CredentialRefreshBinding {
   scope: ResourceScope;

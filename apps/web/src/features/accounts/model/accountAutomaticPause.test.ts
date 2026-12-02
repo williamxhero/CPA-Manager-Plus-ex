@@ -86,6 +86,22 @@ describe('buildAccountAutomaticPausePresentation', () => {
     });
   });
 
+  it('labels the retired paid-observation reason instead of showing the raw code', () => {
+    const presentation = buildAccountAutomaticPausePresentation({
+      kind: 'ready',
+      status: makeStatus({
+        reason: '',
+        applied: true,
+        operation: { reason: 'paid_access_observation_retired', action: 'pause' } as never,
+      }),
+    });
+    expect(presentation.state).toBe('paused');
+    expect(fieldByKey(presentation, 'automaticPauseReason')).toMatchObject({
+      value: 'accounts.auto_pause_reason_paid_access_observation_retired',
+      valueKind: 'i18n',
+    });
+  });
+
   it('keeps an applied pause visible when quota capability is unavailable', () => {
     const presentation = buildAccountAutomaticPausePresentation({
       kind: 'ready',

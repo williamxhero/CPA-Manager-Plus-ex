@@ -10,6 +10,7 @@ const safeErrors = new Set([
   'invalid_policy',
   'policy_generation_conflict',
   'policy_operation_conflict',
+  'paid_access_observation_retired',
   'credential_policy_unavailable',
   'environment_locked_off',
   'gate_contract_unavailable',
