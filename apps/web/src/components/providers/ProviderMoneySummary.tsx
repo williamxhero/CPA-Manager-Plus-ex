@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { formatDateTime } from '@/utils/format';
 import type { ProviderMoneyView } from './useProviderMoneySummaries';
 import type { OfficialBalanceView } from './useOfficialBalanceList';
 import {
@@ -52,7 +53,9 @@ export function ProviderMoneySummary({
   /** Core issued no host-signed binding for this row, so no amount can be attributed to it. */
   unbound?: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const observedAt = official?.observedAtMs ? new Date(official.observedAtMs) : undefined;
+  const hasTime = observedAt && Number.isFinite(observedAt.getTime());
   const lines: MoneyAmountLine[] = official?.text
     ? [{ text: formatBalanceDisplay(official.text), amount: official.amount }]
     : policyAmountLines(view);
@@ -102,6 +105,17 @@ export function ProviderMoneySummary({
         </span>
       ) : (
         <span>{t('ai_providers.money_summary_amount_unknown')}</span>
+      )}
+      {official?.text && (official.stale || hasTime) && (
+        <small className={styles.observation}>
+          {official.stale && t('ai_providers.money_summary_stale')}
+          {official.stale && hasTime && ' · '}
+          {hasTime && (
+            <time dateTime={observedAt.toISOString()}>
+              {t('ai_providers.money_summary_updated', { time: formatDateTime(observedAt, i18n?.language) })}
+            </time>
+          )}
+        </small>
       )}
     </div>
   );

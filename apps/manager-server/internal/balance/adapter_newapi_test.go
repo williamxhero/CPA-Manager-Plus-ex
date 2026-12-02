@@ -341,3 +341,19 @@ func TestNewAPITokenNonfiniteAllowanceNeverBecomesZero(t *testing.T) {
 		})
 	}
 }
+
+func TestMatchedTokenUsageContractIsTypedAndNativeOnly(t *testing.T) {
+	c := balance.MatchedTokenUsageContract()
+	if c == balance.MatchedTokenUsageContract() {
+		t.Fatal("matched contract must be a fresh value per apply")
+	}
+	if err := balance.ValidateNewAPIContract(balance.NewAPITokenUsageV1, c); err != nil {
+		t.Fatalf("matched contract rejected: %v", err)
+	}
+	if c.InstanceVersion != balance.NewAPITokenUsageMatchedVersion || c.ProtocolConfirmed != true || c.Auth != balance.NewAPIInferenceKeyReadOnlyV1 || c.NativeUnit != "newapi_quota" || c.UserID != "" || c.AccountScope != "" || c.Conversion != nil {
+		t.Fatalf("unexpected matched contract: %+v", c)
+	}
+	if balance.ValidateNewAPIContract(balance.NewAPIUserSelfV1, c) == nil {
+		t.Fatal("matched token contract authorized an account-wallet adapter")
+	}
+}

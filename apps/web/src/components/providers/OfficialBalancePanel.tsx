@@ -27,7 +27,7 @@ import {
 } from './VolcengineBalanceFields';
 import { AliyunBalanceFields, type AliyunBillingCredentials } from './AliyunBalanceFields';
 import { WebBalanceFields, WebBalanceObservation } from './WebBalanceFields';
-import { formatBalanceAmount } from '@/utils/quota/formatBalanceAmount';
+import { formatBalanceAmount, formatBalanceText } from '@/utils/quota/formatBalanceAmount';
 import styles from './OfficialBalancePanel.module.scss';
 
 function MatchEvidence({ evidence }: { evidence: BalanceMatchEvidence }) {
@@ -62,7 +62,7 @@ async function readBalanceStatus(
   );
   if (!balanceDrawer) return value;
   // The compact drawer has no credential editor and needs only public source metadata.
-  const { version, adapter, endpoint, configured, state, managerDirectQuery, stale } = value;
+  const { version, adapter, endpoint, configured, state, managerDirectQuery, stale, lastSuccess } = value;
   return {
     ...(JSON.parse(bindingJSON) as BalanceBinding),
     version,
@@ -74,6 +74,16 @@ async function readBalanceStatus(
     coreQuery: false,
     coreGate: false,
     stale,
+    lastSuccess: lastSuccess?.queryStatus === 'success' ? {
+      queryStatus: lastSuccess.queryStatus,
+      currency: lastSuccess.currency,
+      amountDecimal: lastSuccess.amountDecimal,
+      balances: lastSuccess.balances?.slice(0, 1),
+      observedAtMs: lastSuccess.observedAtMs,
+      ...(lastSuccess.nativeQuota?.state === 'unlimited' ? {
+        nativeQuota: { state: 'unlimited', unit: lastSuccess.nativeQuota.unit },
+      } : {}),
+    } : undefined,
   };
 }
 
@@ -245,6 +255,9 @@ export function OfficialBalancePanel({
   // Manager will drop a stored secret on an authority-changing PUT. The compact
   // drawer only saves first-time manual registrations; Manager arbitrates automatic apply.
   const canRegister = data?.version === 0 && !registeredAdapter && !data.configured;
+  const canPreviewMatch = balanceDrawer && data &&
+    (!data.configured || !data.managerDirectQuery || data.stale ||
+      !['ready', 'success', 'running'].includes(data.state));
   const suggested = !registeredAdapter && !edit.adapter ? proposal?.evidence : undefined;
   const selectedAdapter =
     edit.adapter ?? (balanceDrawer ? (registeredAdapter ?? suggested?.adapter ?? '') : defaultAdapter);
@@ -343,25 +356,7 @@ export function OfficialBalancePanel({
         return;
       }
       if (!isCurrent()) return;
-      const matching =
-        balanceDrawer &&
-        (!value.configured ||
-          !value.managerDirectQuery ||
-          value.stale ||
-          !['ready', 'success', 'running'].includes(value.state));
-      setView({ context, data: value, matching });
-      if (!matching) return;
-      try {
-        const suggestion = await matchOfficialBalance(
-          serviceBase,
-          key,
-          JSON.parse(bindingJSON) as BalanceBinding,
-          abort.signal
-        );
-        if (isCurrent()) setView({ context, data: value, match: suggestion });
-      } catch {
-        if (isCurrent()) setView({ context, data: value, matchError: true });
-      }
+      setView({ context, data: value });
     };
     if (usable) void load(base, managementKey);
     return () => {
@@ -371,13 +366,14 @@ export function OfficialBalancePanel({
     };
   }, [context, usable, base, managementKey, bindingJSON, balanceDrawer]);
 
-  const run = async (action: 'save' | 'query' | 'reload' | 'apply-match') => {
+  const run = async (action: 'save' | 'query' | 'reload' | 'preview-match' | 'apply-match') => {
     if (
       current.current !== context ||
       generation.current !== operationGeneration ||
       !usable ||
       !binding ||
-      busy ||
+      busy || view.matching ||
+      (action === 'preview-match' && !canPreviewMatch) ||
       (action === 'apply-match' && !canApplyMatch) ||
       (action === 'save' && balanceDrawer && !canSaveDrawer) ||
       (action !== 'reload' && (!data || readbackRequired || baselineRequired))
@@ -391,6 +387,18 @@ export function OfficialBalancePanel({
     const previous = data;
     let saved = !!readbackRequired;
     let result = match;
+    if (action === 'preview-match') {
+      setView({ context, data: previous, matching: true });
+      try {
+        const preview = await matchOfficialBalance(base, managementKey, binding, abort.signal);
+        if (current.current === context && !abort.signal.aborted)
+          setView({ context, data: previous, match: preview });
+      } catch {
+        if (current.current === context && !abort.signal.aborted)
+          setView({ context, data: previous, matchError: true });
+      }
+      return;
+    }
     setView({ context, data: previous, match, busy: true, readbackRequired, baselineRequired });
     try {
       if (action === 'apply-match') {
@@ -526,6 +534,13 @@ export function OfficialBalancePanel({
     const matchError = viewIsCurrent && view.matchError;
     const matching = viewIsCurrent && view.matching;
     const error = viewIsCurrent && view.error;
+    const success = data?.lastSuccess;
+    const wallet = success?.balances?.[0];
+    const storedAmount = formatBalanceText(success?.currency, success?.amountDecimal) ??
+      formatBalanceText(wallet?.currency, wallet?.total) ??
+      (success?.nativeQuota?.state === 'unlimited' ? 'unlimited' : undefined);
+    const storedTime = success?.observedAtMs ? new Date(success.observedAtMs) : undefined;
+    const hasStoredTime = storedTime && Number.isFinite(storedTime.getTime());
     return (
       <section className={styles.balanceDrawer} aria-label="官方余额" aria-busy={busy || matching}>
         {!usable && <p role="status">需完整、已核实的来源身份，才能匹配余额来源。</p>}
@@ -591,7 +606,28 @@ export function OfficialBalancePanel({
             </button>
           </>
         )}
-        {matching && <p role="status">正在自动匹配余额来源…</p>}
+        {storedAmount && (
+          <p role="status">
+            {storedAmount}
+            {data?.stale && ' · ' + t('ai_providers.money_summary_stale')}
+            {hasStoredTime && (
+              <> · <time dateTime={storedTime.toISOString()}>
+                {t('ai_providers.money_summary_updated', { time: formatDateTime(storedTime, i18n?.language) })}
+              </time></>
+            )}
+          </p>
+        )}
+        {data?.configured && data.managerDirectQuery && (
+          <button type="button" disabled={controlsDisabled || matching} onClick={() => void run('query')}>
+            刷新余额
+          </button>
+        )}
+        {canPreviewMatch && !match && (
+          <button type="button" disabled={controlsDisabled || matching} onClick={() => void run('preview-match')}>
+            匹配余额来源
+          </button>
+        )}
+        {matching && <p role="status">正在匹配余额来源…</p>}
         {matchError && <p role="status">暂时无法自动匹配余额来源。</p>}
         {match?.status === 'unmatched' && (
           <div>

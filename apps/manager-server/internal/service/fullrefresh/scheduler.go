@@ -20,6 +20,10 @@ func (s *Service) NextPeriodicSourceCheck(ctx context.Context, request SourceReq
 	if s == nil {
 		return 0
 	}
+	interval, err := s.refreshInterval(ctx)
+	if err != nil || interval <= 0 {
+		return 0
+	}
 	due, err := s.Store.FullRefreshDue(ctx, SourceScheduleKey(request))
 	if err != nil || due <= s.now().UnixMilli() {
 		return 0
@@ -106,6 +110,20 @@ func (s *Service) Run(ctx context.Context) error {
 		}
 	}
 }
+
+// The scheduler, not the browser, owns acquisition cadence. Use the legacy
+// hourly schedule for installations that have never saved Runtime Controls.
+func (s *Service) refreshInterval(ctx context.Context) (time.Duration, error) {
+	controls, exists, err := s.Store.FindRuntimeControls(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !exists {
+		return time.Hour, nil
+	}
+	return time.Duration(controls.QuotaRefreshIntervalMs) * time.Millisecond, nil
+}
+
 func (s *Service) schedule(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
@@ -137,6 +155,10 @@ func (s *Service) schedule(parent context.Context) {
 	if err != nil {
 		return
 	}
+	interval, err := s.refreshInterval(ctx)
+	if err != nil {
+		return
+	}
 	needed := due == 0 || now >= due || inv.LatestRound != nil && inv.LatestRound.State == "interrupted"
 	for _, source := range inv.Sources {
 		if source.QueryCapable && (source.NextDueMS == 0 || source.NextDueMS <= now) {
@@ -147,7 +169,7 @@ func (s *Service) schedule(parent context.Context) {
 	needed = needed || s.recoveryNeeded
 	s.recoveryNeeded = false
 	s.mu.Unlock()
-	if needed {
+	if needed && interval > 0 {
 		p, err := s.StartRound(ctx, Periodic)
 		if err == nil {
 			_ = s.Store.SaveFullRefreshDue(ctx, key, p.PeriodicNextDueMS)
@@ -166,16 +188,20 @@ func (s *Service) enrollPeriodic(ctx context.Context, p *Progress, inv Inventory
 	if err != nil {
 		return
 	}
+	interval, err := s.refreshInterval(ctx)
+	if err != nil || interval <= 0 {
+		return
+	}
 	now := s.now().UnixMilli()
 	if due == 0 {
 		anchor := s.schedulerAnchor
 		if anchor.IsZero() {
 			anchor = s.now()
 		}
-		due = anchor.Add(time.Hour).UnixMilli()
+		due = anchor.Add(interval).UnixMilli()
 	}
 	if due <= now {
-		due += ((now-due)/time.Hour.Milliseconds() + 1) * time.Hour.Milliseconds()
+		due += ((now-due)/interval.Milliseconds() + 1) * interval.Milliseconds()
 	}
 	p.PeriodicNextDueMS = due
 	for i := range p.Items {
@@ -190,7 +216,11 @@ func (s *Service) markAdmitted(ctx context.Context, p *Progress, item *Item) {
 	}
 	next := p.PeriodicNextDueMS
 	if next <= s.now().UnixMilli() {
-		next = s.now().Add(time.Hour).UnixMilli()
+		interval, err := s.refreshInterval(ctx)
+		if err != nil || interval <= 0 {
+			return
+		}
+		next = s.now().Add(interval).UnixMilli()
 	}
 	if err := s.Store.SaveFullRefreshDue(ctx, sourceScheduleKey(item.SourceStatus), next); err == nil {
 		item.NextDueMS = next
@@ -225,8 +255,12 @@ func (s *Service) creditCompletedSource(source SourceRequest) {
 	if err != nil {
 		return
 	}
+	interval, err := s.refreshInterval(ctx)
+	if err != nil || interval <= 0 {
+		return
+	}
 	if next <= now.UnixMilli() {
-		next = now.Add(time.Hour).UnixMilli()
+		next = now.Add(interval).UnixMilli()
 	}
 	_ = s.Store.SaveFullRefreshDue(ctx, key, next)
 }

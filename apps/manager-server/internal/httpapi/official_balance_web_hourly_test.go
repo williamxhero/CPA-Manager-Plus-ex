@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/repository/setting"
 	fr "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/fullrefresh"
 	ob "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/officialbalance"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/testutil"
@@ -142,6 +143,49 @@ func assertWebHourlyCancellation(t *testing.T, cleanupFailed bool) {
 	defer h.x.mu.Unlock()
 	if !reflect.DeepEqual(h.x.calls[len(h.x.calls)-1], []string{"session", "stop", "synthetic-owned-session"}) {
 		t.Fatal("cancellation did not clean its own browser session", h.x.calls)
+	}
+}
+
+func TestOfficialBalanceConfiguredCadenceAndSnapshotReads(t *testing.T) {
+	h := newWebHourlyFixture(t)
+	controls := setting.DefaultRuntimeControls()
+	controls.QuotaRefreshIntervalMs = (5 * time.Minute).Milliseconds()
+	if err := h.x.f.db.SaveRuntimeControls(context.Background(), controls); err != nil {
+		t.Fatal(err)
+	}
+	h.run(t)
+	first := h.waitRound(t, "", false)
+	if want := h.clock.Now().Add(5 * time.Minute).UnixMilli(); first.PeriodicNextDueMS != want {
+		t.Fatalf("periodic due=%d, want configured due=%d", first.PeriodicNextDueMS, want)
+	}
+	advance := func(d time.Duration) {
+		h.clock.advance(d)
+		until := time.Now().Add(3 * time.Second)
+		for h.inventory(t).SchedulerCheckedAtMS != h.clock.Now().UnixMilli() {
+			if time.Now().After(until) {
+				t.Fatal("scheduler did not acknowledge clock tick")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	advance(4 * time.Minute)
+	h.x.f.status()
+	if got := h.inventory(t).LatestRound.ID; got != first.ID {
+		t.Fatal("snapshot read or early tick started a round")
+	}
+	advance(time.Minute)
+	second := h.waitRound(t, first.ID, false)
+	if second.Succeeded != 1 {
+		t.Fatal("scheduler did not refresh configured source", second)
+	}
+	controls.QuotaRefreshIntervalMs = 0
+	if err := h.x.f.db.SaveRuntimeControls(context.Background(), controls); err != nil {
+		t.Fatal(err)
+	}
+	advance(time.Hour)
+	h.x.f.status()
+	if got := h.inventory(t).LatestRound.ID; got != second.ID {
+		t.Fatal("disabled cadence started an automatic round")
 	}
 }
 
