@@ -46,6 +46,7 @@
     "test": "npm run test:web && npm run test:repo",
     "test:web": "npm --workspace apps/web run test -- src",
     "test:repo": "node bin/test-repo.mjs",
+    "test:repo:installer": "node bin/test-repo.mjs --posix-installer",
     "lint": "npm --workspace apps/web run lint",
     "format": "npm --workspace apps/web run format",
     "type-check": "npm --workspace apps/web run type-check",
