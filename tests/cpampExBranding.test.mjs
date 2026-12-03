@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-03 */
+
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';

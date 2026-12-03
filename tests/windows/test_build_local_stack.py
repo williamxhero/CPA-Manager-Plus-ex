@@ -1,3 +1,5 @@
+# fork-requirement: CPAMP-20
+
 """Exercise the build entrypoint without touching the installed CPA stack."""
 
 import importlib.util

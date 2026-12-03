@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-18 */
+
 import { useState, type ReactNode, type ReactElement } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-05 */
+
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

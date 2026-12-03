@@ -1,3 +1,9 @@
+/* fork-requirement: CPAMP-15 */
+/* fork-requirement: CPAMP-16 */
+/* fork-requirement: CPAMP-18 */
+/* fork-requirement: CPAMP-23 */
+/* fork-requirement: CPAMP-24 */
+
 import axios, { AxiosError, AxiosHeaders, type AxiosAdapter } from 'axios';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { isValidElement, StrictMode } from 'react';
@@ -23857,7 +23863,7 @@ describe('AccountsPage replacement flows', () => {
     }
   );
 
-  it.each([true, false, undefined])('uses only an explicitly complete Codex inventory (complete=%s)', async (windowInventoryComplete) => {
+  const checkCodexInventory = async (windowInventoryComplete?: boolean) => {
     const authIndex = '0123456789abcdef';
     const file = { ...makeCodexFile('bound.json', authIndex, 'bound@example.com'), planType: 'plus' };
     mocks.files = [file];
@@ -23935,6 +23941,14 @@ describe('AccountsPage replacement flows', () => {
     } else {
       expect(quotaText()).toContain('5h');
     }
+  };
+
+  it('retires only main windows after an explicitly complete Codex inventory', async () => {
+    await checkCodexInventory(true);
+  });
+
+  it.each([false, undefined])('keeps primary windows without confirmed inventory completeness (complete=%s)', async (windowInventoryComplete) => {
+    await checkCodexInventory(windowInventoryComplete);
   });
 
   it.each(['success', 'network_error', undefined])('publishes Codex model refresh status %s to the selected credential only', async (modelQueryStatus) => {

@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-08 */
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TFunction } from 'i18next';
 import type { AuthFileItem } from '@/types';

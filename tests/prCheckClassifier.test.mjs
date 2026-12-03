@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-21 */
+
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

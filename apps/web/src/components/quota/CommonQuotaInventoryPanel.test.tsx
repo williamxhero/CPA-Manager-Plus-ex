@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-15 */
+
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CommonQuotaInventoryPanel } from './CommonQuotaInventoryPanel';

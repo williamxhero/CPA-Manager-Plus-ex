@@ -1,3 +1,6 @@
+/* fork-requirement: CPAMP-03 */
+/* fork-requirement: CPAMP-17 */
+
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from 'react-test-renderer';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
