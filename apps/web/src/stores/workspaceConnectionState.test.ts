@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-17 */
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, create } from 'react-test-renderer';
 import { createElement, useEffect } from 'react';

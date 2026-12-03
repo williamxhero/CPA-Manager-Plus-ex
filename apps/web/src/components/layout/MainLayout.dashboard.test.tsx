@@ -266,6 +266,28 @@ describe('Access navigation', () => {
     await act(async () => router.navigate(-1));
     expect(nodeText(selected())).toBe('OAuth 登录');
   });
+
+  it('redirects the legacy inspection bookmark and drops its search on connection change', async () => {
+    useAuthStore.setState({ managementKey: 'first-fixture', isAuthenticated: true });
+    const router = await renderNavigation('/codex-inspection/server?search=account-probe');
+    expect(router.state.location.pathname).toBe('/accounts');
+    const search = new URLSearchParams(router.state.location.search);
+    expect(search.get('view')).toBe('health');
+    expect(search.get('healthMode')).toBe('server');
+    expect(search.get('search')).toBe('account-probe');
+
+    const tabs = () =>
+      renderer!.root
+        .findByProps({ role: 'tablist', 'aria-label': '额度接入管理视图' })
+        .findAll((node) => typeof node.type === 'string' && node.props.role === 'tab');
+    expect(nodeText(tabs().find((tab) => tab.props['aria-selected'])!)).toBe('健康巡检');
+    await click(tabs().find((tab) => nodeText(tab) === 'OAuth 登录')!);
+    expect(router.state.location.pathname).toBe('/oauth');
+    await act(async () => useAuthStore.setState({ managementKey: 'replacement-fixture' }));
+    await click(tabs().find((tab) => nodeText(tab) === '凭证列表')!);
+    expect(router.state.location.pathname).toBe('/accounts');
+    expect(new URLSearchParams(router.state.location.search).has('search')).toBe(false);
+  });
 });
 
 describe('Plugin navigation', () => {

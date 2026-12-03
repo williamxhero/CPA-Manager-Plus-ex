@@ -181,17 +181,22 @@
       ],
       "files": [
         "providers/opencode-go/go.mod",
+        "providers/opencode-go/internal/plugin/management.go",
         "providers/qwen/CPA_QWEN_SOURCE.json",
+        "providers/qwen/internal/plugin/management.go",
+        "providers/qwen/internal/plugin/management_test.go",
         "apps/web/src/utils/quota/opencodeGoQuota.ts",
         "apps/web/src/utils/quota/qwenQuota.ts"
       ],
       "tests": [
+        "providers/opencode-go/internal/plugin::TestLegacyQuotaResourceUsesNativeQuotaProvider",
+        "tests/providers/qwenPackagedQuota.test.mjs::runs the pinned Qwen selected-host quota test in the packaged provider",
         "apps/web/src/utils/quota/opencodeGoQuota.test.ts::OpenCode Go account quota > uses the selected credential and sends only its key identity to the plugin route",
         "apps/web/src/utils/quota/qwenQuota.test.ts::parseQwenQuota rich cards > selects only the requested identity even when another card appears first or has an error"
       ],
       "forbid": [],
       "guard": {},
-      "notes": "Manager-side contract witnesses, not proof of live provider behavior. Do not edit the vendored Qwen snapshot to add tags; the receipt binds raw source bytes."
+      "notes": "The panel tests cover consumer behavior only. The offline plugin nodes exercise OpenCode Go native legacy quota and Qwen host selection without attributing an unbound account reading to a credential. Run node --test tests/providers/qwenPackagedQuota.test.mjs separately with CPA_QWEN_CANONICAL_SOURCE at the receipt's clean pinned checkout and CPA_COMPATIBLE_CORE_SOURCE at a compatible SDK checkout. The wrapper verifies provenance and requires run/pass events from the exact node in providers/qwen; it is not in the default top-level repository runner. L2 must collect it explicitly, not count a default suite pass as coverage. Neither fixture exercises live provider traffic."
     },
     {
       "id": "CPAMP-09",
@@ -255,6 +260,7 @@
       ],
       "tests": [
         "apps/manager-server/internal/httpapi::TestFullRefreshUnavailableInventoryIsNotEmptySuccess",
+        "apps/manager-server/internal/httpapi::TestFullRefreshNativeScheduleSurvivesSQLiteReopen",
         "apps/manager-server/internal/service/fullrefresh::TestSourceScheduleKeyNativeAttemptFieldsDoNotChangeSource",
         "apps/manager-server/internal/httpapi::TestPaidAccessRoutesRemoved"
       ],
@@ -263,7 +269,7 @@
         "\\bplanWallets\\(p\\)"
       ],
       "guard": {},
-      "notes": "Local witnesses cover inventory failure, source identity and paid request rejection; timing and restart with actual Core require opt-in fixtures."
+      "notes": "The native-only loopback fixture reopens SQLite and reads persisted attempt and due time through the public API, then verifies that restart does not query early and the hourly tick refreshes once. The saved schedule is not Core evidence; the legacy paid-route restart fixture is not a witness for this contract."
     },
     {
       "id": "CPAMP-12",
@@ -277,19 +283,23 @@
       "files": [
         "apps/manager-server/internal/service/credentialpolicy/reconcile.go",
         "apps/manager-server/internal/service/credentialpolicy/quota_auto_stop.go",
+        "apps/manager-server/internal/service/credentialpolicy/resume.go",
         "apps/manager-server/internal/service/credentialpolicy/association_evidence.go",
         "apps/manager-server/internal/http/router/router.go"
       ],
       "tests": [
         "apps/manager-server/internal/service/credentialpolicy::TestQuotaAutoStopSyncRestoresSavedIntentAndPropagatesOFF",
         "apps/manager-server/internal/service/credentialpolicy::TestCredentialPolicyCompletionDistinguishesNoRecordFromNonParticipation",
-        "apps/manager-server/internal/service/credentialpolicy::TestGateSnapshotConfirmsClearWhenDriftedRowRemoved"
+        "apps/manager-server/internal/service/credentialpolicy::TestGateSnapshotConfirmsClearWhenDriftedRowRemoved",
+        "apps/manager-server/internal/httpapi::TestCredentialPolicyRequiresPanelAuthorization",
+        "apps/manager-server/internal/httpapi::TestCredentialPolicyResumeClearsOnlyCurrentOwnersHold",
+        "apps/manager-server/internal/httpapi::TestCredentialGateActualOwnResumePreservesOtherOwnerAndHistoricalOff"
       ],
       "forbid": [
         "\\bs\\.Store\\.CredentialAssociationEvidenceForPolicy\\(ctx,\\s*state\\.SubjectID\\)"
       ],
       "guard": {},
-      "notes": "Maps native status and intent tests, not the removed funds-policy controls or a live admission test."
+      "notes": "Offline Manager route witnesses check panel auth, rejecting a foreign owner or stale generation, and one scoped clear of a drifted own hold with the foreign hold still in Core's scripted readback. The fixture does not prove Core applied anything. The separate genuine Core owner-recovery fixture (CORE_GATE_CONSUMER_ENABLED=1 with a provenance-checked Core binary) was skipped; real Core recovery remains opt-in evidence."
     },
     {
       "id": "CPAMP-13",
@@ -362,7 +372,7 @@
       "id": "CPAMP-16",
       "title": "Credential-targeted re-login",
       "priority": "P1",
-      "contract": "Codex re-login confirms the selected account before adoption, refreshes that confirmed credential and reports a later quota/model refresh failure separately.",
+      "contract": "An expired Codex row has one targeted re-login entry. Targeted re-login updates the selected credential in place without creating another entry or renaming its file, confirms adoption, refreshes quota and models for that credential and reports a later refresh failure separately.",
       "surface": [
         "Accounts re-login and quota refresh"
       ],
@@ -373,17 +383,19 @@
       ],
       "tests": [
         "apps/web/src/features/accounts/model/accountDirectReauth.test.ts::accountDirectReauth > never confirms a different account ID even when the email is unchanged",
+        "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > offers one targeted re-login on an expired Codex table row",
+        "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > offers one targeted re-login on an expired Codex grid card",
         "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > reports a post-adoption quota failure separately from the confirmed reauthentication"
       ],
       "forbid": [],
       "guard": {},
-      "notes": "Uses panel tests; no real OAuth or provider traffic. Windows npm run test:web passed in 101.0s (5389 passed, 1 skipped)."
+      "notes": "Panel tests cover the single visible action, same-account confirmation and separate refresh warning. The additional adopted-credential refresh cases at query versions 7 and 0 use .each and run in Vitest but are not L1 nodes. Core owns the on-disk no-rename/no-new-entry guarantee; panel compatibility with historical replacement files is not proof of that cross-repo contract. No real OAuth or provider traffic. Prior Windows npm run test:web passed in 101.0s (5389 passed, 1 skipped)."
     },
     {
       "id": "CPAMP-17",
       "title": "Workspace navigation",
       "priority": "P2",
-      "contract": "Related pages share workspace tabs; legacy access links resolve to their workspace and switching Accounts views preserves the connection-scoped search state.",
+      "contract": "Related pages share workspace tabs; legacy access links resolve to their workspace. Switching Accounts views keeps search on the same connection; replacing the connection or logging out discards the previous scope's filters.",
       "surface": [
         "/accounts",
         "/plan-credentials",
@@ -393,16 +405,21 @@
       "files": [
         "apps/web/src/components/layout/accessNavigation.ts",
         "apps/web/src/components/layout/usageMonitoringNavigation.ts",
-        "apps/web/src/router/MainRoutes.tsx"
+        "apps/web/src/router/MainRoutes.tsx",
+        "apps/web/src/stores/workspaceConnectionState.ts",
+        "apps/web/src/hooks/useWorkspaceConnectionRoute.ts"
       ],
       "tests": [
         "apps/web/src/components/layout/accessNavigation.test.ts::access navigation > groups Accounts views, plan credentials and login into the access workspace",
         "apps/web/src/components/layout/accessNavigation.test.ts::access navigation > switches Accounts views without losing filters or unrelated search parameters",
-        "apps/web/src/components/layout/MainLayout.dashboard.test.tsx::Access navigation > opens the legacy credential and OAuth routes in one workspace and remembers the list search"
+        "apps/web/src/components/layout/MainLayout.dashboard.test.tsx::Access navigation > opens the legacy credential and OAuth routes in one workspace and remembers the list search",
+        "apps/web/src/components/layout/MainLayout.dashboard.test.tsx::Access navigation > redirects the legacy inspection bookmark and drops its search on connection change",
+        "apps/web/src/stores/workspaceConnectionState.test.ts::workspace connection state > keeps filters within one connection and drops them after key changes or logout",
+        "apps/web/src/stores/workspaceConnectionState.test.ts::workspace connection state > allows a fresh bookmark but does not expose its filters to a replacement connection"
       ],
       "forbid": [],
       "guard": {},
-      "notes": "Literal routes guard the exported mapping; the rendered workspace test watches the compatible routes."
+      "notes": "Literal routes guard the exported mapping; the rendered workspace exercises the legacy server inspection redirect and the connection-key reset on return from OAuth. Store/hook witnesses cover logout, fresh bookmarks and retention of unrelated search parameters."
     },
     {
       "id": "CPAMP-18",
@@ -470,11 +487,12 @@
       ],
       "tests": [
         "tests/windows/test_build_local_stack.py::unittest:BuildSourceGateTest.test_source_ref_drift_is_rejected_before_build",
-        "tests/windows/test_build_local_stack.py::unittest:BuildSourceGateTest.test_manifest_publication_failure_never_leaves_an_accepted_receipt"
+        "tests/windows/test_build_local_stack.py::unittest:BuildSourceGateTest.test_manifest_publication_failure_never_leaves_an_accepted_receipt",
+        "tests/windows/deploy-cpamp.test.ps1::case:rolled-back"
       ],
       "forbid": [],
       "guard": {},
-      "notes": "python -B tests/windows/test_build_local_stack.py -v passed 7 fixture-only cases in 56.2s. The separate deployment scripts and live stacks were not exercised."
+      "notes": "Prior build suite: python -B tests/windows/test_build_local_stack.py -v passed 7 fixture-only cases in 56.2s. The Windows -Case rolled-back witness runs the existing fault-injected replacement and verifies restored binary hash, panel and loopback health in a disposable site with a fake SCM. No actual Windows or Linux deployment was run."
     },
     {
       "id": "CPAMP-21",

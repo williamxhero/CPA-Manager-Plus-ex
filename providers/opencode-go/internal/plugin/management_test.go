@@ -34,6 +34,7 @@ func TestManagementRegistrationIncludesQuotaResource(t *testing.T) {
 	}
 }
 
+// fork-requirement: CPAMP-08
 func TestLegacyQuotaResourceUsesNativeQuotaProvider(t *testing.T) {
 	const key = "legacy-quota-key"
 	f := &fakeCaller{responder: func(method string, payload []byte) ([]byte, error) {
