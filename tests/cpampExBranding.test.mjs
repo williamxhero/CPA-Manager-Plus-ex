@@ -402,7 +402,10 @@ describe('CPAMP EX fork branding', () => {
     ).toString('utf8');
     expect(layout).toContain('src={CPAMP_SYMBOL_COLOR_PNG_URL}');
     expect(layout).not.toContain('className="sidebar-brand-ex"');
-    expect(layout).toContain("alt={showSidebarLabels ? '' : 'CPA Manager Plus EX'}");
+    // CPAMP-03: the fork marks itself through the badged symbol asset only. Assert
+    // the intent (no EX baked into a JSX string literal, no second visual EX) rather
+    // than a variable name or a value that a refactor can hoist away.
+    expect(layout).not.toMatch(/alt=\{[^}]*'CPA Manager Plus EX'/);
 
     const scss = read(path.resolve(repoRoot, 'apps/web/src/styles/layout.scss')).toString('utf8');
     expect(scss).not.toMatch(/\.sidebar-brand-ex\s*\{/);
