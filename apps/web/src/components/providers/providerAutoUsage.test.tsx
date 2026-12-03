@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { Profiler, useSyncExternalStore } from 'react';
 import { act, create } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -27,14 +27,13 @@ it('toggles auto start/stop once without a nested update loop', async () => {
     'fetch',
     vi.fn(async () => new Response(JSON.stringify(readRuntimeControls()), { status: 200 }))
   );
-  let renders = 0;
+  let commits = 0;
   function Probe() {
     const usage = useSyncExternalStore(
       subscribeProviderAutoUsage,
       readProviderAutoUsage,
       () => SERVER_PROVIDER_AUTO_USAGE
     );
-    renders += 1;
     return (
       <button type="button" onClick={() => writeProviderAutoUsage({ ...usage, enabled: !usage.enabled })}>
         {usage.enabled ? 'on' : 'off'}
@@ -43,7 +42,16 @@ it('toggles auto start/stop once without a nested update loop', async () => {
   }
   let renderer: ReturnType<typeof create> | undefined;
   await act(async () => {
-    renderer = create(<Probe />);
+    renderer = create(
+      <Profiler
+        id="provider-auto-usage"
+        onRender={() => {
+          commits += 1;
+        }}
+      >
+        <Probe />
+      </Profiler>
+    );
   });
   const button = renderer?.root.findByType('button');
   await act(async () => {
@@ -52,7 +60,8 @@ it('toggles auto start/stop once without a nested update loop', async () => {
     await Promise.resolve();
   });
   expect(renderer?.root.findByType('button').children).toEqual(['on']);
-  expect(renders).toBeLessThan(10);
+  expect(commits).toBeGreaterThan(1);
+  expect(commits).toBeLessThan(10);
   expect(readRuntimeControls().autoStartStopEnabled).toBe(true);
   vi.unstubAllGlobals();
 });
