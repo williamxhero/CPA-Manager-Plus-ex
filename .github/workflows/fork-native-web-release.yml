@@ -69,7 +69,7 @@ jobs:
     steps:
       # Do not job-gate this check: invalid dispatches must fail, not silently skip.
       - name: Require exact fork, main source, and explicit authorization
-        shell: bash
+        shell: node {0}
         env:
           OPT_IN: ${{ inputs.opt_in }}
           MODE: ${{ inputs.mode }}
@@ -78,25 +78,39 @@ jobs:
           RECEIPT_SHA: ${{ inputs.receipt_sha }}
           CONFIRM_PUBLISH: ${{ inputs.confirm_publish }}
         run: |
-          set -euo pipefail
-          fail() { printf '%s\n' "$1" >&2; exit 1; }
-          [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || fail 'Only workflow_dispatch is authorized.'
-          [ "$GITHUB_REPOSITORY" = williamxhero/CPA-Manager-Plus ] || fail 'Only williamxhero/CPA-Manager-Plus is authorized.'
-          [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_REF_TYPE" = branch ] || fail 'Dispatch must run from the main branch.'
-          [ "$OPT_IN" = true ] || fail 'Explicit opt_in is required.'
-          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || fail 'expected_sha must be an exact commit SHA.'
-          [ "$GITHUB_SHA" = "$EXPECTED_SHA" ] || fail 'Actual dispatch SHA differs from expected_sha.'
-          [[ "$FROZEN_DEV_SHA" =~ ^[0-9a-f]{40}$ ]] || fail 'frozen_dev_sha must be an exact commit SHA.'
-          case "$MODE" in
-            dry-run) ;;
-            publish)
-              [ "$CONFIRM_PUBLISH" = true ] || fail 'Publish requires explicit Gate 2 confirmation.'
-              [[ "$DRY_RUN_ID" =~ ^[1-9][0-9]*$ ]] || fail 'Publish requires an approved dry_run_id.'
-              [[ "$DRY_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || fail 'Publish requires an approved dry_run_attempt.'
-              [[ "$RECEIPT_SHA" =~ ^[0-9a-f]{64}$ ]] || fail 'Publish requires an approved receipt_sha.'
-              ;;
-            *) fail 'Unsupported mode.' ;;
-          esac
+          const read = (key) => {
+            if (process.env[key] === undefined) fail(`${key}: unbound variable`);
+            return process.env[key];
+          };
+          const fail = (message) => {
+            console.error(message);
+            process.exit(1);
+          };
+          // Match to the absolute end (JavaScript `$` also matches before a final newline).
+          const sha = /^[0-9a-f]{40}(?![\s\S])/;
+          const positiveInteger = /^[1-9][0-9]*(?![\s\S])/;
+          if (read('GITHUB_EVENT_NAME') !== 'workflow_dispatch') fail('Only workflow_dispatch is authorized.');
+          if (read('GITHUB_REPOSITORY') !== 'williamxhero/CPA-Manager-Plus') {
+            fail('Only williamxhero/CPA-Manager-Plus is authorized.');
+          }
+          if (read('GITHUB_REF') !== 'refs/heads/main' || read('GITHUB_REF_TYPE') !== 'branch') {
+            fail('Dispatch must run from the main branch.');
+          }
+          if (read('OPT_IN') !== 'true') fail('Explicit opt_in is required.');
+          const expectedSha = read('EXPECTED_SHA');
+          if (!sha.test(expectedSha)) fail('expected_sha must be an exact commit SHA.');
+          if (read('GITHUB_SHA') !== expectedSha) fail('Actual dispatch SHA differs from expected_sha.');
+          if (!sha.test(read('FROZEN_DEV_SHA'))) fail('frozen_dev_sha must be an exact commit SHA.');
+          switch (read('MODE')) {
+            case 'dry-run': break;
+            case 'publish':
+              if (read('CONFIRM_PUBLISH') !== 'true') fail('Publish requires explicit Gate 2 confirmation.');
+              if (!positiveInteger.test(read('DRY_RUN_ID'))) fail('Publish requires an approved dry_run_id.');
+              if (!positiveInteger.test(read('DRY_RUN_ATTEMPT'))) fail('Publish requires an approved dry_run_attempt.');
+              if (!/^[0-9a-f]{64}(?![\s\S])/.test(read('RECEIPT_SHA'))) fail('Publish requires an approved receipt_sha.');
+              break;
+            default: fail('Unsupported mode.');
+          }
 
   dry_run:
     name: Build immutable dry-run artifact

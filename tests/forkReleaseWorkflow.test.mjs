@@ -1,9 +1,9 @@
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
+import { runNodeWorkflowStep } from './helpers/runNodeWorkflowStep.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workflowText = readFileSync(
@@ -19,7 +19,6 @@ const stepNamed = (job, name) => {
 };
 const actionStep = (job, action) => job.steps.find((step) => step.uses?.startsWith(`${action}@`));
 const scripts = (job) => job.steps.map((step) => step.run ?? '').join('\n');
-const authorizeScript = authorize.steps[0].run;
 const sourceSha = 'a'.repeat(40);
 const frozenDevSha = 'b'.repeat(40);
 const authorizedEnv = {
@@ -38,17 +37,11 @@ const authorizedEnv = {
   DRY_RUN_ATTEMPT: '',
   RECEIPT_SHA: '',
 };
-const runAuthorization = (overrides = {}) => {
-  const result = spawnSync('bash', ['--noprofile', '--norc', '-s'], {
-    cwd: repoRoot,
-    input: authorizeScript,
-    encoding: 'utf8',
-    env: { ...authorizedEnv, ...overrides },
-    timeout: 10000,
-  });
-  if (result.error) throw result.error;
-  return result;
-};
+const authorizationStep = authorize.steps.find(
+  (step) => step.name === 'Require exact fork, main source, and explicit authorization'
+);
+const runAuthorization = (overrides = {}) =>
+  runNodeWorkflowStep(authorizationStep, repoRoot, { ...authorizedEnv, ...overrides });
 
 describe('fork native/web release workflow', () => {
   it('is dispatch-only with explicit opt-in, exact source, and Gate 2 inputs', () => {
@@ -113,7 +106,7 @@ describe('fork native/web release workflow', () => {
   it('runs authorization unconditionally and accepts only explicit main fork dry-runs', () => {
     expect(authorize.if).toBeUndefined();
     expect(authorize.needs).toBeUndefined();
-    expect(authorize.steps[0].if).toBeUndefined();
+    expect(authorizationStep.if).toBeUndefined();
     expect(runAuthorization().status).toBe(0);
   });
 
@@ -127,7 +120,10 @@ describe('fork native/web release workflow', () => {
     { GITHUB_SHA: frozenDevSha },
     { EXPECTED_SHA: '' },
     { EXPECTED_SHA: '$(touch should-not-exist)' },
+    { EXPECTED_SHA: `${sourceSha}\n`, GITHUB_SHA: `${sourceSha}\n` },
     { FROZEN_DEV_SHA: '' },
+    { FROZEN_DEV_SHA: undefined },
+    { FROZEN_DEV_SHA: `${frozenDevSha}\n` },
     { OPT_IN: 'false' },
     { OPT_IN: '' },
     { MODE: '' },

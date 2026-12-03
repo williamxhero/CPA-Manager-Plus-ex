@@ -1,9 +1,9 @@
-import { spawnSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { runNodeWorkflowStep } from './helpers/runNodeWorkflowStep.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const workflowDir = path.join(repoRoot, '.github', 'workflows');
@@ -108,7 +108,18 @@ describe('GitHub Actions workflow integrity', () => {
     expect(demoJob).not.toContain('docs');
     expect(requiredJob).toContain('\n      - demo\n');
     expect(requiredJob).toContain("DEMO_RESULT: ${{ needs['demo'].result }}");
-    expect(requiredJob).toContain('"Demo:${DEMO_RESULT}"');
+    const step = parse(workflow).jobs.required.steps.find(
+      (candidate) => candidate.name === 'Verify applicable checks'
+    );
+    const env = {
+      ...process.env,
+      ...Object.fromEntries(Object.keys(step.env).map((key) => [key, 'skipped'])),
+      SECURITY_RESULT: 'success',
+      DEMO_RESULT: 'failure',
+    };
+    const result = runNodeWorkflowStep(step, repoRoot, env);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Demo did not complete successfully: failure');
   });
 
   it('keeps the legacy Pages workflow as a static redirect deployment only', () => {
@@ -156,10 +167,14 @@ describe('GitHub Actions workflow integrity', () => {
       if (securityResult === undefined) delete env.SECURITY_RESULT;
       else env.SECURITY_RESULT = securityResult;
 
-      const result = spawnSync('bash', ['-c', step.run], { env, encoding: 'utf8' });
-      expect(result.error).toBeUndefined();
+      const result = runNodeWorkflowStep(step, repoRoot, env);
       if (securityResult === 'success') expect(result.status, result.stderr).toBe(0);
-      else expect(result.status).not.toBe(0);
+      else {
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain(securityResult === undefined
+          ? 'SECURITY_RESULT: unbound variable'
+          : `Dependency Security did not complete successfully: ${securityResult || 'missing'}`);
+      }
     }
   );
 
@@ -173,7 +188,17 @@ describe('GitHub Actions workflow integrity', () => {
     expect(releaseJob).toContain('--diff-filter=A -z');
     expect(requiredJob).toContain('- release-content');
     expect(requiredJob).toContain("RELEASE_CONTENT_RESULT: ${{ needs['release-content'].result }}");
-    expect(requiredJob).toContain('"Release Content:${RELEASE_CONTENT_RESULT}"');
+    const step = parse(workflow).jobs.required.steps.find(
+      (candidate) => candidate.name === 'Verify applicable checks'
+    );
+    const env = {
+      ...process.env,
+      ...Object.fromEntries(Object.keys(step.env).map((key) => [key, 'skipped'])),
+      SECURITY_RESULT: 'success',
+    };
+    const result = runNodeWorkflowStep(step, repoRoot, { ...env, RELEASE_CONTENT_RESULT: 'failure' });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Release Content did not complete successfully: failure');
   });
 
   it('prevents metadata-action from moving the mutable latest tag', () => {

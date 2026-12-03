@@ -2,6 +2,9 @@ import { act, create, type ReactTestRenderer, type ReactTestInstance } from 'rea
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
+import badgedSymbol from '@/assets/brand/cpamp-symbol-color.png';
+import lightWordmark from '@/assets/brand/cpamp-wordmark-color.png';
+import darkWordmark from '@/assets/brand/cpamp-wordmark-on-dark.png';
 import { useAuthStore, useConfigStore, useNotificationStore } from '@/stores';
 import { setDemoMode } from '@/features/demo/demoMode';
 import { DemoRouteAdapter } from '@/features/demo/DemoRouteAdapter';
@@ -135,6 +138,21 @@ const clickEvent = () => ({
 const click = async (node: ReactTestInstance) => {
   await act(async () => node.props.onClick(clickEvent()));
 };
+
+describe('Panel branding', () => {
+  it('renders one badged symbol and no separate EX in the header brand', async () => {
+    await renderNavigation('/demo/dashboard', '/demo');
+    const brand = renderer!.root.findByProps({ title: 'CPA Manager Plus' });
+    const [symbol, ...wordmarks] = brand.findAllByType('img');
+    // The repository asset tests independently verify the badge and pure wordmarks.
+    expect(symbol.props).toMatchObject({ src: badgedSymbol, alt: 'CPA Manager Plus' });
+    expect(wordmarks.map(({ props }) => ({ src: props.src, alt: props.alt }))).toEqual([
+      { src: lightWordmark, alt: '' },
+      { src: darkWordmark, alt: '' },
+    ]);
+    expect(nodeText(brand)).not.toMatch(/\bEX\b/i);
+  });
+});
 
 describe('Dashboard navigation', () => {
   it('keeps keyboard focus with the selected tab when returning through demo history', async () => {

@@ -396,18 +396,6 @@ describe('CPAMP EX fork branding', () => {
     }
   );
 
-  it('uses the badged sidebar symbol without adding a second visual EX', () => {
-    const layout = read(
-      path.resolve(repoRoot, 'apps/web/src/components/layout/MainLayout.tsx')
-    ).toString('utf8');
-    expect(layout).toContain('src={CPAMP_SYMBOL_COLOR_PNG_URL}');
-    expect(layout).not.toContain('className="sidebar-brand-ex"');
-    expect(layout).toContain("alt={showSidebarLabels ? '' : 'CPA Manager Plus EX'}");
-
-    const scss = read(path.resolve(repoRoot, 'apps/web/src/styles/layout.scss')).toString('utf8');
-    expect(scss).not.toMatch(/\.sidebar-brand-ex\s*\{/);
-  });
-
   it('keeps the baked EX chip large enough relative to icon-like assets', () => {
     // v1 used 0.26 * shorter side; the final acceptance round required a bigger,
     // bolder corner chip so it still resolves at small render sizes.

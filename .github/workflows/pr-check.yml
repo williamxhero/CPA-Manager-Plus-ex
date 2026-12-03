@@ -418,38 +418,36 @@ jobs:
           DOCKER_BUILD_RESULT: ${{ needs['docker-build'].result }}
           DEMO_RESULT: ${{ needs['demo'].result }}
           RELEASE_CONTENT_RESULT: ${{ needs['release-content'].result }}
-        shell: bash
+        shell: node {0}
         run: |
-          set -euo pipefail
+          const read = (key) => {
+            if (process.env[key] === undefined) {
+              console.error(`${key}: unbound variable`);
+              process.exit(1);
+            }
+            return process.env[key];
+          };
+          const fail = (name, result) => {
+            console.error(`${name} did not complete successfully: ${result || 'missing'}`);
+            process.exit(1);
+          };
 
-          if [ "${SECURITY_RESULT}" != "success" ]; then
-            echo "Dependency Security did not complete successfully: ${SECURITY_RESULT:-missing}" >&2
-            exit 1
-          fi
-          echo "Dependency Security: ${SECURITY_RESULT}"
+          const security = read('SECURITY_RESULT');
+          if (security !== 'success') fail('Dependency Security', security);
+          console.log(`Dependency Security: ${security}`);
 
-          results=(
-            "Scope:${CHANGES_RESULT}"
-            "Frontend:${FRONTEND_RESULT}"
-            "Manager Server:${MANAGER_SERVER_RESULT}"
-            "Manager Server SQLite (Windows):${WINDOWS_SQLITE_RESULT}"
-            "Providers:${PROVIDERS_RESULT}"
-            "Native Control:${NATIVE_CONTROL_RESULT}"
-            "Docker Build:${DOCKER_BUILD_RESULT}"
-            "Demo:${DEMO_RESULT}"
-            "Release Content:${RELEASE_CONTENT_RESULT}"
-          )
-
-          for check in "${results[@]}"; do
-            name="${check%%:*}"
-            result="${check#*:}"
-            case "${result}" in
-              success|skipped)
-                echo "${name}: ${result}"
-                ;;
-              *)
-                echo "${name} did not complete successfully: ${result:-missing}" >&2
-                exit 1
-                ;;
-            esac
-          done
+          const results = [
+            ['Scope', read('CHANGES_RESULT')],
+            ['Frontend', read('FRONTEND_RESULT')],
+            ['Manager Server', read('MANAGER_SERVER_RESULT')],
+            ['Manager Server SQLite (Windows)', read('WINDOWS_SQLITE_RESULT')],
+            ['Providers', read('PROVIDERS_RESULT')],
+            ['Native Control', read('NATIVE_CONTROL_RESULT')],
+            ['Docker Build', read('DOCKER_BUILD_RESULT')],
+            ['Demo', read('DEMO_RESULT')],
+            ['Release Content', read('RELEASE_CONTENT_RESULT')],
+          ];
+          for (const [name, result] of results) {
+            if (result !== 'success' && result !== 'skipped') fail(name, result);
+            console.log(`${name}: ${result}`);
+          }
