@@ -2,13 +2,18 @@ import { act, createElement, createRef, useImperativeHandle, type Ref } from 're
 import { create, type ReactTestRenderer } from 'react-test-renderer';
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
+import enLocale from '@/i18n/locales/en.json';
+import ruLocale from '@/i18n/locales/ru.json';
+import zhCNLocale from '@/i18n/locales/zh-CN.json';
+import zhTWLocale from '@/i18n/locales/zh-TW.json';
 import { DEFAULT_VISUAL_VALUES } from '@/types/visualConfig';
+import { setRuntimeControlsForTests } from '@/utils/quota/runtimeControls';
 import {
   getCodexIdentityConfuseCompatibility,
   getVisualConfigValidationErrors,
+  supportsProviderTransientRetries,
   useVisualConfig,
 } from './useVisualConfig';
-import { setRuntimeControlsForTests } from '@/utils/quota/runtimeControls';
 
 type UseVisualConfigResult = ReturnType<typeof useVisualConfig>;
 type VisualConfigRuntime = Parameters<typeof useVisualConfig>[0];
@@ -2009,5 +2014,242 @@ describe('useVisualConfig', () => {
       });
       expect(invalid.streamBootstrapTimeout).toBe('duration');
     });
+  });
+});
+
+const supportedProviderTransientRetries = { serverVersion: '8.0.77+1.10.0' };
+
+describe('provider transient retries', () => {
+  it.each([
+    ['8.0.77+1.10.0', true],
+    ['v8.0.77+1.10.0', true],
+    ['8.0.77+1.10.1', true],
+    ['8.0.78+1.0.0', true],
+    ['8.0.77+1.9.9', false],
+    ['8.0.76+9.9.9', false],
+    ['8.0.77', false],
+    ['v8.0.78', false],
+    ['v8.0.11', false],
+    ['dev', false],
+    ['', false],
+    [null, false],
+  ] as const)('treats Core %s as supported=%s', (serverVersion, expected) => {
+    expect(supportsProviderTransientRetries(serverVersion)).toBe(expected);
+    const harness = mountUseVisualConfig({ serverVersion });
+    expect(harness.getCurrent().visualValues.providerTransientRetriesSupported).toBe(expected);
+    harness.unmount();
+  });
+
+  it.each([
+    { layout: 'legacy', yaml: 'port: 8317\n' },
+    {
+      layout: 'v8',
+      yaml: [
+        'config-version: 8',
+        'routing:',
+        '  retry:',
+        '    upstream-error-retry-limit: 0',
+        '',
+      ].join('\n'),
+    },
+  ])('shows 6 and leaves $layout YAML unchanged when the key is absent', ({ yaml }) => {
+    const harness = mountUseVisualConfig(supportedProviderTransientRetries);
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+    });
+
+    expect(harness.getCurrent().visualValues.providerTransientRetries).toBe('6');
+    expect(harness.getCurrent().visualDirty).toBe(false);
+    expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+    harness.unmount();
+  });
+
+  it.each([
+    { layout: 'legacy', value: 0, yaml: 'provider-transient-retries: 0\n' },
+    { layout: 'legacy', value: 20, yaml: 'provider-transient-retries: 20\n' },
+    {
+      layout: 'v8',
+      value: 4,
+      yaml: ['routing:', '  retry:', '    provider-transient-retries: 4', ''].join('\n'),
+    },
+  ])('reads an explicit $layout value of $value', ({ value, yaml }) => {
+    const harness = mountUseVisualConfig(supportedProviderTransientRetries);
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+    });
+    expect(harness.getCurrent().visualValues.providerTransientRetries).toBe(String(value));
+    expect(harness.getCurrent().visualDirty).toBe(false);
+    expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+    harness.unmount();
+  });
+
+  it.each([
+    ['-1', 'non_negative_integer'],
+    ['21', 'max_20'],
+    ['1.5', 'integer'],
+    ['no', 'integer'],
+  ] as const)('rejects %s with %s', (value, code) => {
+    const errors = getVisualConfigValidationErrors({
+      ...DEFAULT_VISUAL_VALUES,
+      providerTransientRetriesSupported: true,
+      providerTransientRetries: value,
+    });
+    expect(errors.providerTransientRetries).toBe(code);
+  });
+
+  it.each(['0', '6', '20', ''])('accepts %s', (value) => {
+    const errors = getVisualConfigValidationErrors({
+      ...DEFAULT_VISUAL_VALUES,
+      providerTransientRetriesSupported: true,
+      providerTransientRetries: value,
+    });
+    expect(errors.providerTransientRetries).toBeUndefined();
+  });
+
+  it('does not block saving on a hidden field when Core cannot show the control', () => {
+    const errors = getVisualConfigValidationErrors({
+      ...DEFAULT_VISUAL_VALUES,
+      providerTransientRetries: '21',
+    });
+    expect(errors.providerTransientRetries).toBeUndefined();
+  });
+
+  it('writes the v8 path only after the field changes', () => {
+    const harness = mountUseVisualConfig(supportedProviderTransientRetries);
+    const yaml = [
+      'config-version: 8',
+      'routing:',
+      '  retry:',
+      '    upstream-error-retry-limit: 0',
+      '',
+    ].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+    });
+    expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+
+    act(() => {
+      harness.getCurrent().setVisualValues({ providerTransientRetries: '6' });
+    });
+    expect(harness.getCurrent().visualDirty).toBe(false);
+    expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+
+    act(() => {
+      harness.getCurrent().setVisualValues({ providerTransientRetries: '2' });
+    });
+    expect(harness.getCurrent().visualDirty).toBe(true);
+    const updated = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as {
+      routing?: { retry?: Record<string, unknown> };
+      'provider-transient-retries'?: unknown;
+    };
+    expect(updated.routing?.retry?.['provider-transient-retries']).toBe(2);
+    expect(updated.routing?.retry?.['upstream-error-retry-limit']).toBe(0);
+    expect(updated['provider-transient-retries']).toBeUndefined();
+
+    act(() => {
+      harness.getCurrent().setVisualValues({ providerTransientRetries: '6' });
+    });
+    expect(harness.getCurrent().visualDirty).toBe(false);
+    expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+    harness.unmount();
+  });
+
+  it('writes the legacy flat key without changing upstream-error-retry-limit', () => {
+    const harness = mountUseVisualConfig(supportedProviderTransientRetries);
+    const yaml = ['port: 8317', 'upstream-error-retry-limit: 0', ''].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+      harness.getCurrent().setVisualValues({ providerTransientRetries: '2' });
+    });
+
+    const updated = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as Record<
+      string,
+      unknown
+    >;
+    expect(updated['provider-transient-retries']).toBe(2);
+    expect(updated['upstream-error-retry-limit']).toBe(0);
+    expect(updated.routing).toBeUndefined();
+    harness.unmount();
+  });
+
+  it('keeps an explicit value when another field is edited', () => {
+    const harness = mountUseVisualConfig(supportedProviderTransientRetries);
+    const yaml = ['routing:', '  retry:', '    provider-transient-retries: 4', ''].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+      harness.getCurrent().setVisualValues({ port: '9090' });
+    });
+
+    const updated = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as {
+      server?: { port?: number };
+      routing?: { retry?: Record<string, unknown> };
+    };
+    expect(updated.server?.port).toBe(9090);
+    expect(updated.routing?.retry?.['provider-transient-retries']).toBe(4);
+    harness.unmount();
+  });
+
+  it.each([undefined, null, '', 'dev', 'v8.0.11', '8.0.77', '8.0.77+1.9.9'] as const)(
+    'does not write the key when Core version is %s',
+    (serverVersion) => {
+      const harness = mountUseVisualConfig({ serverVersion });
+      const yaml = 'port: 8317\n';
+
+      act(() => {
+        expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+        harness.getCurrent().setVisualValues({ providerTransientRetries: '2' });
+      });
+
+      expect(harness.getCurrent().visualValues.providerTransientRetriesSupported).toBe(false);
+      expect(harness.getCurrent().visualDirty).toBe(true);
+      expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+      harness.unmount();
+    }
+  );
+
+  it('removes an explicit key when the field is cleared and then shows 6', () => {
+    const harness = mountUseVisualConfig(supportedProviderTransientRetries);
+    const yaml = ['routing:', '  retry:', '    provider-transient-retries: 4', ''].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+      harness.getCurrent().setVisualValues({ providerTransientRetries: '' });
+    });
+
+    const cleared = harness.getCurrent().applyVisualChangesToYaml(yaml);
+    const parsed = parseYaml(cleared) as { routing?: { retry?: Record<string, unknown> } };
+    expect(parsed.routing?.retry?.['provider-transient-retries']).toBeUndefined();
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(cleared).ok).toBe(true);
+    });
+    expect(harness.getCurrent().visualValues.providerTransientRetries).toBe('6');
+    expect(harness.getCurrent().visualDirty).toBe(false);
+    harness.unmount();
+  });
+
+  it('keeps the label and max-20 error in every locale', () => {
+    const locales = [enLocale, zhCNLocale, zhTWLocale, ruLocale];
+    const labels = locales.map(
+      (locale) => locale.config_management.visual.sections.network.provider_transient_retries
+    );
+    const maxErrors = locales.map((locale) => locale.config_management.visual.validation.max_20);
+
+    for (const locale of locales) {
+      expect(
+        locale.config_management.visual.sections.network.provider_transient_retries.trim()
+      ).not.toBe('');
+      expect(locale.config_management.visual.validation.max_20.trim()).not.toBe('');
+      expect(locale.config_management.visual.validation.integer.trim()).not.toBe('');
+      expect(locale.config_management.visual.validation.non_negative_integer.trim()).not.toBe('');
+      expect(locale.config_management.visual.sections.network).not.toHaveProperty(
+        'provider_transient_retries_hint'
+      );
+    }
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(new Set(maxErrors).size).toBe(maxErrors.length);
   });
 });

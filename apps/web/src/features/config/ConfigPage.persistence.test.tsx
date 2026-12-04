@@ -46,6 +46,7 @@ const mocks = vi.hoisted(() => ({
     apiKeysText: 'sk-old',
     dirty: false,
   },
+  serverVersion: 'v8.0.11',
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -103,6 +104,16 @@ vi.mock('@/components/config/VisualConfigEditor', () => ({
           type="button"
           data-test="change-upstream-retry"
           onClick={() => onChange({ upstreamErrorRetryLimit: '3' })}
+        />
+        <button
+          type="button"
+          data-test="change-provider-transient-retries"
+          onClick={() => onChange({ providerTransientRetries: '2' })}
+        />
+        <button
+          type="button"
+          data-test="change-provider-transient-retries-invalid"
+          onClick={() => onChange({ providerTransientRetries: '21' })}
         />
         <button
           type="button"
@@ -227,7 +238,7 @@ vi.mock('@/stores', () => ({
     selector({
       connectionStatus: 'connected',
       managementKey: 'management-key',
-      serverVersion: 'v8.0.11',
+      serverVersion: mocks.serverVersion,
       serverCommit: 'e2bff01',
     }),
   useNotificationStore: (
@@ -450,6 +461,7 @@ const configureManagerMode = () => {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.useRealVisualConfig = false;
+  mocks.serverVersion = 'v8.0.11';
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
     value: {
@@ -619,6 +631,82 @@ describe('ConfigPage CPA v8 visual persistence', () => {
       routing?: { retry?: Record<string, unknown> };
     };
     expect(parsed.routing?.retry?.['upstream-error-retry-limit']).toBe(3);
+  });
+
+  it('persists same-provider retries through the canonical routing retry path', async () => {
+    mocks.useRealVisualConfig = true;
+    mocks.serverVersion = '8.0.77+1.10.0';
+    let serverYaml = 'config-version: 8\nrouting:\n  retry:\n    upstream-error-retry-limit: 0\n';
+    mocks.fetchConfigYaml.mockImplementation(async () => serverYaml);
+    mocks.saveConfigYaml.mockImplementation(async (yaml: string) => {
+      serverYaml = yaml;
+    });
+
+    await mountPage();
+    await click('change-provider-transient-retries');
+    await clickSave();
+    await click('confirm-save');
+
+    const parsed = parseYaml(serverYaml, { merge: true }) as {
+      routing?: { retry?: Record<string, unknown> };
+    };
+    expect(parsed.routing?.retry?.['provider-transient-retries']).toBe(2);
+    expect(parsed.routing?.retry?.['upstream-error-retry-limit']).toBe(0);
+  });
+
+  it('leaves same-provider retries out of an untouched visual save', async () => {
+    mocks.useRealVisualConfig = true;
+    mocks.serverVersion = '8.0.77+1.10.0';
+    let serverYaml = 'config-version: 8\nrouting:\n  retry: {}\n';
+    mocks.fetchConfigYaml.mockImplementation(async () => serverYaml);
+    mocks.saveConfigYaml.mockImplementation(async (yaml: string) => {
+      serverYaml = yaml;
+    });
+
+    await mountPage();
+    await click('enable-debug');
+    await clickSave();
+    await click('confirm-save');
+
+    const parsed = parseYaml(serverYaml, { merge: true }) as {
+      routing?: { retry?: Record<string, unknown> };
+      observability?: { logs?: { debug?: boolean } };
+    };
+    expect(parsed.observability?.logs?.debug).toBe(true);
+    expect(parsed.routing?.retry?.['provider-transient-retries']).toBeUndefined();
+  });
+
+  it('does not write same-provider retries when the connected Core is older', async () => {
+    mocks.useRealVisualConfig = true;
+    mocks.serverVersion = 'v8.0.11';
+    const serverYaml = 'config-version: 8\nrouting:\n  retry: {}\n';
+    mocks.fetchConfigYaml.mockImplementation(async () => serverYaml);
+
+    await mountPage();
+    await click('change-provider-transient-retries');
+    await clickSave();
+
+    expect(mocks.saveConfigYaml).not.toHaveBeenCalled();
+    expect(mocks.showNotification).toHaveBeenCalledWith(
+      'config_management.diff.no_changes',
+      'info'
+    );
+    expect(serverYaml).not.toContain('provider-transient-retries');
+  });
+
+  it('disables save when same-provider retries are outside 0 to 20', async () => {
+    mocks.useRealVisualConfig = true;
+    mocks.serverVersion = '8.0.77+1.10.0';
+    mocks.fetchConfigYaml.mockImplementation(
+      async () => 'config-version: 8\nrouting:\n  retry: {}\n'
+    );
+
+    await mountPage();
+    await click('change-provider-transient-retries-invalid');
+
+    const saveButton = renderer?.root.findByProps({ 'aria-label': 'config_management.save' });
+    expect(saveButton?.props.disabled).toBe(true);
+    expect(mocks.saveConfigYaml).not.toHaveBeenCalled();
   });
 
   it('resolves merged commercial mode when deciding the restart warning', async () => {

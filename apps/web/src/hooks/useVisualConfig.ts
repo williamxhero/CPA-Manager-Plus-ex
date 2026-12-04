@@ -221,6 +221,23 @@ export function getCodexIdentityConfuseCompatibility(
     : 'supported';
 }
 
+// Core publishes this key from 8.0.77+1.10.0 and reports that identity in X-CPA-VERSION.
+// Missing, unparseable, or older versions stay hidden and are not written.
+const PROVIDER_TRANSIENT_RETRIES_MIN_VERSION = [8, 0, 77, 1, 10, 0] as const;
+const PROVIDER_TRANSIENT_RETRIES_DEFAULT = '6';
+const CPA_FORK_IDENTITY_VERSION_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)\+(\d+)\.(\d+)\.(\d+)$/i;
+
+export function supportsProviderTransientRetries(serverVersion?: string | null): boolean {
+  const match = (serverVersion?.trim() ?? '').match(CPA_FORK_IDENTITY_VERSION_PATTERN);
+  if (!match) return false;
+  const current = match.slice(1, 7).map((segment) => Number.parseInt(segment, 10));
+  for (let index = 0; index < PROVIDER_TRANSIENT_RETRIES_MIN_VERSION.length; index += 1) {
+    const difference = current[index] - PROVIDER_TRANSIENT_RETRIES_MIN_VERSION[index];
+    if (difference !== 0) return difference > 0;
+  }
+  return true;
+}
+
 type YamlDocument = ReturnType<typeof parseDocument>;
 type YamlPath = string[];
 
@@ -242,6 +259,10 @@ const VISUAL_CONFIG_V8_PATH_MAPPINGS: VisualConfigPathMapping[] = [
   {
     legacy: ['upstream-error-retry-limit'],
     canonical: ['routing', 'retry', 'upstream-error-retry-limit'],
+  },
+  {
+    legacy: ['provider-transient-retries'],
+    canonical: ['routing', 'retry', 'provider-transient-retries'],
   },
   {
     legacy: ['max-retry-credentials'],
@@ -668,6 +689,24 @@ function getIntegerError(value: string): 'integer' | undefined {
   return /^-?\d+$/.test(trimmed) ? undefined : 'integer';
 }
 
+function getProviderTransientRetriesError(
+  value: string
+): 'integer' | 'non_negative_integer' | 'max_20' | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (!/^-?\d+$/.test(trimmed)) return 'integer';
+  const parsed = Number(trimmed);
+  if (parsed < 0) return 'non_negative_integer';
+  if (parsed > 20) return 'max_20';
+  return undefined;
+}
+
+function readProviderTransientRetries(raw: unknown): string {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
+  if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
+  return PROVIDER_TRANSIENT_RETRIES_DEFAULT;
+}
+
 function getNonNegativeNumberError(value: string): 'non_negative_number' | undefined {
   const trimmed = value.trim();
   if (!trimmed) return undefined;
@@ -725,6 +764,9 @@ export function getVisualConfigValidationErrors(
     transientErrorCooldownSeconds: getIntegerError(values.transientErrorCooldownSeconds),
     requestRetry: getNonNegativeIntegerError(values.requestRetry),
     upstreamErrorRetryLimit: getIntegerError(values.upstreamErrorRetryLimit),
+    providerTransientRetries: values.providerTransientRetriesSupported
+      ? getProviderTransientRetriesError(values.providerTransientRetries)
+      : undefined,
     maxRetryCredentials: getNonNegativeIntegerError(values.maxRetryCredentials),
     maxRetryInterval: getNonNegativeIntegerError(values.maxRetryInterval),
     quotaRefreshIntervalMinutes: getNonNegativeNumberError(values.quotaRefreshIntervalMinutes),
@@ -833,6 +875,7 @@ function getNextDirtyFields(
       'saveCooldownStatus',
       'transientErrorCooldownSeconds',
       'upstreamErrorRetryLimit',
+      'providerTransientRetries',
       'disableClaudeCloakMode',
       'disableImageGeneration',
       'gptImage2BaseModel',
@@ -1153,6 +1196,9 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
   // Unknown/custom builds are conservative: do not expose a removed upstream
   // control unless the connected CPA version is known to support it.
   const codexIdentityConfuseSupported = codexIdentityConfuseCompatibility === 'supported';
+  const providerTransientRetriesSupported = supportsProviderTransientRetries(
+    runtime.serverVersion
+  );
   const visualValues = useMemo<VisualConfigValues>(
     () => ({
       ...storedVisualValues,
@@ -1160,8 +1206,13 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
         ? storedVisualValues.codexIdentityConfuse
         : false,
       codexIdentityConfuseSupported,
+      providerTransientRetriesSupported,
     }),
-    [codexIdentityConfuseSupported, storedVisualValues]
+    [
+      codexIdentityConfuseSupported,
+      providerTransientRetriesSupported,
+      storedVisualValues,
+    ]
   );
   const visualDirty = dirtyFields.size > 0;
   const visualValidationErrors = useMemo(
@@ -1274,6 +1325,10 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
         passthroughHeaders: Boolean(readCompat(['passthrough-headers'])),
         requestRetry: String(readCompat(['request-retry']) ?? ''),
         upstreamErrorRetryLimit: String(readCompat(['upstream-error-retry-limit']) ?? '-1'),
+        providerTransientRetries: readProviderTransientRetries(
+          readCompat(['provider-transient-retries'])
+        ),
+        providerTransientRetriesSupported: false,
         maxRetryCredentials: String(readCompat(['max-retry-credentials']) ?? ''),
         maxRetryInterval: String(readCompat(['max-retry-interval']) ?? ''),
         quotaRefreshIntervalMinutes: String(readRuntimeControls().quotaRefreshIntervalMs / 60_000),
@@ -1786,6 +1841,9 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
         if (isDirty('requestRetry')) setCompatInt(['request-retry'], values.requestRetry);
         if (isDirty('upstreamErrorRetryLimit')) {
           setCompatInt(['upstream-error-retry-limit'], values.upstreamErrorRetryLimit);
+        }
+        if (isDirty('providerTransientRetries') && values.providerTransientRetriesSupported) {
+          setCompatInt(['provider-transient-retries'], values.providerTransientRetries);
         }
         if (isDirty('maxRetryCredentials')) {
           setCompatInt(['max-retry-credentials'], values.maxRetryCredentials);

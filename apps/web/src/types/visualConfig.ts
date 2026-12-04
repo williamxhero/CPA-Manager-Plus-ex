@@ -16,6 +16,7 @@ export type VisualConfigFieldPath =
   | 'transientErrorCooldownSeconds'
   | 'requestRetry'
   | 'upstreamErrorRetryLimit'
+  | 'providerTransientRetries'
   | 'maxRetryCredentials'
   | 'maxRetryInterval'
   | 'quotaRefreshIntervalMinutes'
@@ -30,6 +31,7 @@ export type VisualConfigValidationErrorCode =
   | 'non_negative_integer'
   | 'non_negative_number'
   | 'integer'
+  | 'max_20'
   | 'duration'
   | 'retention_seconds_range';
 
@@ -128,6 +130,8 @@ export type VisualConfigValues = {
   passthroughHeaders: boolean;
   requestRetry: string;
   upstreamErrorRetryLimit: string;
+  providerTransientRetries: string;
+  providerTransientRetriesSupported: boolean;
   maxRetryCredentials: string;
   maxRetryInterval: string;
   quotaRefreshIntervalMinutes: string;
@@ -209,6 +213,8 @@ export const DEFAULT_VISUAL_VALUES: VisualConfigValues = {
   passthroughHeaders: false,
   requestRetry: '',
   upstreamErrorRetryLimit: '-1',
+  providerTransientRetries: '6',
+  providerTransientRetriesSupported: false,
   maxRetryCredentials: '',
   maxRetryInterval: '',
   quotaRefreshIntervalMinutes: '30',
