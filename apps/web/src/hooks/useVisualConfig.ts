@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useReducer } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import { isAlias, isMap, isScalar, parse as parseYaml, parseDocument } from 'yaml';
 import type {
   DisableImageGenerationMode,
@@ -221,21 +221,35 @@ export function getCodexIdentityConfuseCompatibility(
     : 'supported';
 }
 
-// Core publishes this key from 8.0.77+1.10.0 and reports that identity in X-CPA-VERSION.
-// Missing, unparseable, or older versions stay hidden and are not written.
+// Core publishes provider-transient-retries from 8.0.77+1.10.0.
+// request-retry accepts -1 and defaults to -1 from 8.0.77+1.11.0.
+// Missing, unparseable, or older versions keep the previous non-negative request-retry field.
 const PROVIDER_TRANSIENT_RETRIES_MIN_VERSION = [8, 0, 77, 1, 10, 0] as const;
+const REQUEST_RETRY_UNBOUNDED_MIN_VERSION = [8, 0, 77, 1, 11, 0] as const;
 const PROVIDER_TRANSIENT_RETRIES_DEFAULT = '6';
+const REQUEST_RETRY_UNBOUNDED_DEFAULT = '-1';
 const CPA_FORK_IDENTITY_VERSION_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)\+(\d+)\.(\d+)\.(\d+)$/i;
 
-export function supportsProviderTransientRetries(serverVersion?: string | null): boolean {
+function supportsForkIdentity(
+  serverVersion: string | null | undefined,
+  minimum: readonly number[]
+): boolean {
   const match = (serverVersion?.trim() ?? '').match(CPA_FORK_IDENTITY_VERSION_PATTERN);
   if (!match) return false;
   const current = match.slice(1, 7).map((segment) => Number.parseInt(segment, 10));
-  for (let index = 0; index < PROVIDER_TRANSIENT_RETRIES_MIN_VERSION.length; index += 1) {
-    const difference = current[index] - PROVIDER_TRANSIENT_RETRIES_MIN_VERSION[index];
+  for (let index = 0; index < minimum.length; index += 1) {
+    const difference = current[index] - minimum[index];
     if (difference !== 0) return difference > 0;
   }
   return true;
+}
+
+export function supportsProviderTransientRetries(serverVersion?: string | null): boolean {
+  return supportsForkIdentity(serverVersion, PROVIDER_TRANSIENT_RETRIES_MIN_VERSION);
+}
+
+export function supportsRequestRetryUnbounded(serverVersion?: string | null): boolean {
+  return supportsForkIdentity(serverVersion, REQUEST_RETRY_UNBOUNDED_MIN_VERSION);
 }
 
 type YamlDocument = ReturnType<typeof parseDocument>;
@@ -256,10 +270,6 @@ const VISUAL_CONFIG_V8_PATH_MAPPINGS: VisualConfigPathMapping[] = [
   { legacy: ['remote-management'], canonical: ['management'] },
   { legacy: ['force-model-prefix'], canonical: ['routing', 'force-model-prefix'] },
   { legacy: ['request-retry'], canonical: ['routing', 'retry', 'request-retry'] },
-  {
-    legacy: ['upstream-error-retry-limit'],
-    canonical: ['routing', 'retry', 'upstream-error-retry-limit'],
-  },
   {
     legacy: ['provider-transient-retries'],
     canonical: ['routing', 'retry', 'provider-transient-retries'],
@@ -689,6 +699,29 @@ function getIntegerError(value: string): 'integer' | undefined {
   return /^-?\d+$/.test(trimmed) ? undefined : 'integer';
 }
 
+function readRequestRetry(raw: unknown, unbounded: boolean): string {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
+  if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
+  return unbounded ? REQUEST_RETRY_UNBOUNDED_DEFAULT : '';
+}
+
+function getRequestRetryError(
+  value: string,
+  unbounded: boolean
+): 'request_retry' | 'non_negative_integer' | undefined {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (!/^-?\d+$/.test(trimmed)) {
+    return unbounded ? 'request_retry' : 'non_negative_integer';
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed)) {
+    return unbounded ? 'request_retry' : 'non_negative_integer';
+  }
+  if (unbounded) return parsed === -1 || parsed >= 0 ? undefined : 'request_retry';
+  return parsed >= 0 ? undefined : 'non_negative_integer';
+}
+
 function getProviderTransientRetriesError(
   value: string
 ): 'integer' | 'non_negative_integer' | 'max_20' | undefined {
@@ -762,8 +795,7 @@ export function getVisualConfigValidationErrors(
       values.redisUsageQueueRetentionSeconds
     ),
     transientErrorCooldownSeconds: getIntegerError(values.transientErrorCooldownSeconds),
-    requestRetry: getNonNegativeIntegerError(values.requestRetry),
-    upstreamErrorRetryLimit: getIntegerError(values.upstreamErrorRetryLimit),
+    requestRetry: getRequestRetryError(values.requestRetry, values.requestRetryUnboundedSupported),
     providerTransientRetries: values.providerTransientRetriesSupported
       ? getProviderTransientRetriesError(values.providerTransientRetries)
       : undefined,
@@ -820,6 +852,9 @@ type VisualConfigAction =
   | {
       type: 'commit_api_keys';
       apiKeysText: string;
+    }
+  | {
+      type: 'apply_request_retry_default';
     };
 
 function createInitialVisualConfigState(): VisualConfigState {
@@ -874,7 +909,6 @@ function getNextDirtyFields(
       'disableCooling',
       'saveCooldownStatus',
       'transientErrorCooldownSeconds',
-      'upstreamErrorRetryLimit',
       'providerTransientRetries',
       'disableClaudeCloakMode',
       'disableImageGeneration',
@@ -992,12 +1026,6 @@ function getNextDirtyFields(
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'requestRetry')) {
     updateDirty('requestRetry', nextValues.requestRetry === baselineValues.requestRetry);
-  }
-  if (Object.prototype.hasOwnProperty.call(patch, 'upstreamErrorRetryLimit')) {
-    updateDirty(
-      'upstreamErrorRetryLimit',
-      nextValues.upstreamErrorRetryLimit === baselineValues.upstreamErrorRetryLimit
-    );
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'maxRetryCredentials')) {
     updateDirty(
@@ -1156,6 +1184,26 @@ function visualConfigReducer(
         dirtyFields: nextDirtyFields,
       };
     }
+    case 'apply_request_retry_default': {
+      if (state.dirtyFields.has('requestRetry')) return state;
+      if (
+        state.visualValues.requestRetry.trim() !== '' ||
+        state.baselineValues.requestRetry.trim() !== ''
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        visualValues: {
+          ...state.visualValues,
+          requestRetry: REQUEST_RETRY_UNBOUNDED_DEFAULT,
+        },
+        baselineValues: {
+          ...state.baselineValues,
+          requestRetry: REQUEST_RETRY_UNBOUNDED_DEFAULT,
+        },
+      };
+    }
     case 'commit_api_keys': {
       const dirtyFields = new Set(state.dirtyFields);
       dirtyFields.delete('apiKeysText');
@@ -1199,6 +1247,13 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
   const providerTransientRetriesSupported = supportsProviderTransientRetries(
     runtime.serverVersion
   );
+  const requestRetryUnboundedSupported = supportsRequestRetryUnbounded(runtime.serverVersion);
+  const requestRetryUnboundedRef = useRef(requestRetryUnboundedSupported);
+  requestRetryUnboundedRef.current = requestRetryUnboundedSupported;
+  useEffect(() => {
+    if (!requestRetryUnboundedSupported) return;
+    dispatch({ type: 'apply_request_retry_default' });
+  }, [requestRetryUnboundedSupported]);
   const visualValues = useMemo<VisualConfigValues>(
     () => ({
       ...storedVisualValues,
@@ -1207,10 +1262,12 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
         : false,
       codexIdentityConfuseSupported,
       providerTransientRetriesSupported,
+      requestRetryUnboundedSupported,
     }),
     [
       codexIdentityConfuseSupported,
       providerTransientRetriesSupported,
+      requestRetryUnboundedSupported,
       storedVisualValues,
     ]
   );
@@ -1323,8 +1380,11 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
             : '',
         forceModelPrefix: Boolean(readCompat(['force-model-prefix'])),
         passthroughHeaders: Boolean(readCompat(['passthrough-headers'])),
-        requestRetry: String(readCompat(['request-retry']) ?? ''),
-        upstreamErrorRetryLimit: String(readCompat(['upstream-error-retry-limit']) ?? '-1'),
+        requestRetry: readRequestRetry(
+          readCompat(['request-retry']),
+          requestRetryUnboundedRef.current
+        ),
+        requestRetryUnboundedSupported: false,
         providerTransientRetries: readProviderTransientRetries(
           readCompat(['provider-transient-retries'])
         ),
@@ -1839,9 +1899,6 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
           setCompatBoolean(['passthrough-headers'], values.passthroughHeaders);
         }
         if (isDirty('requestRetry')) setCompatInt(['request-retry'], values.requestRetry);
-        if (isDirty('upstreamErrorRetryLimit')) {
-          setCompatInt(['upstream-error-retry-limit'], values.upstreamErrorRetryLimit);
-        }
         if (isDirty('providerTransientRetries') && values.providerTransientRetriesSupported) {
           setCompatInt(['provider-transient-retries'], values.providerTransientRetries);
         }

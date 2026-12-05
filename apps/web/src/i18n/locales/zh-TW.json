@@ -4617,6 +4617,7 @@
         "port_range": "請輸入 1 到 65535 之間的有效連接埠",
         "non_negative_integer": "請輸入非負整數",
         "integer": "請輸入整數",
+        "request_retry": "請輸入 -1 或非負整數",
         "max_20": "請輸入不超過 20 的整數",
         "retention_seconds_range": "請輸入 1 到 3600 之間的整數",
         "payload_invalid_number": "請輸入有效數字",

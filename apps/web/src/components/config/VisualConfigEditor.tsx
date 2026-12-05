@@ -237,10 +237,6 @@ export function VisualConfigEditor({
     validationErrors?.transientErrorCooldownSeconds
   );
   const requestRetryError = getValidationMessage(t, validationErrors?.requestRetry);
-  const upstreamErrorRetryLimitError = getValidationMessage(
-    t,
-    validationErrors?.upstreamErrorRetryLimit
-  );
   const providerTransientRetriesError = getValidationMessage(
     t,
     validationErrors?.providerTransientRetries
@@ -344,7 +340,6 @@ export function VisualConfigEditor({
         icon: IconTrendingUp,
         errorCount: countErrors([
           'requestRetry',
-          'upstreamErrorRetryLimit',
           'providerTransientRetries',
           'maxRetryCredentials',
           'maxRetryInterval',
@@ -1027,24 +1022,12 @@ export function VisualConfigEditor({
                 <Input
                   label={t('config_management.visual.sections.network.request_retry')}
                   type="number"
-                  placeholder="3"
+                  step="1"
+                  placeholder={values.requestRetryUnboundedSupported ? undefined : '3'}
                   value={values.requestRetry}
                   onChange={(e) => onChange({ requestRetry: e.target.value })}
                   disabled={disabled}
                   error={requestRetryError}
-                />
-                <Input
-                  label={t('config_management.visual.sections.network.upstream_error_retry_limit')}
-                  type="number"
-                  step="1"
-                  placeholder="-1"
-                  value={values.upstreamErrorRetryLimit}
-                  onChange={(e) => onChange({ upstreamErrorRetryLimit: e.target.value })}
-                  disabled={disabled}
-                  hint={t(
-                    'config_management.visual.sections.network.upstream_error_retry_limit_hint'
-                  )}
-                  error={upstreamErrorRetryLimitError}
                 />
                 {values.providerTransientRetriesSupported ? (
                   <Input

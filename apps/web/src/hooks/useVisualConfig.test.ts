@@ -12,6 +12,7 @@ import {
   getCodexIdentityConfuseCompatibility,
   getVisualConfigValidationErrors,
   supportsProviderTransientRetries,
+  supportsRequestRetryUnbounded,
   useVisualConfig,
 } from './useVisualConfig';
 
@@ -1934,48 +1935,38 @@ describe('useVisualConfig', () => {
       harness.unmount();
     });
 
-    it('loads and saves the upstream error retry limit while tracking quota cadence as a draft', () => {
+    it('tracks quota cadence as a draft without writing it into YAML', () => {
       setRuntimeControlsForTests({ quotaRefreshIntervalMs: 60 * 60_000 });
       const harness = mountUseVisualConfig();
-      const yaml = [
-        'config-version: 8',
-        'routing:',
-        '  retry:',
-        '    upstream-error-retry-limit: 5',
-        '',
-      ].join('\n');
+      const yaml = ['config-version: 8', 'server:', '  port: 8317', ''].join('\n');
 
       act(() => {
         expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
       });
-      expect(harness.getCurrent().visualValues.upstreamErrorRetryLimit).toBe('5');
       expect(harness.getCurrent().visualValues.quotaRefreshIntervalMinutes).toBe('60');
       expect(harness.getCurrent().visualDirty).toBe(false);
 
       act(() => {
         harness.getCurrent().setVisualValues({
-          upstreamErrorRetryLimit: '-1',
           quotaRefreshIntervalMinutes: '90',
         });
       });
       expect(harness.getCurrent().visualDirty).toBe(true);
 
       const updated = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as {
-        routing?: { retry?: Record<string, unknown> };
+        server?: { port?: number };
       };
-      expect(updated.routing?.retry?.['upstream-error-retry-limit']).toBe(-1);
-      expect(updated.routing?.retry?.['quota-refresh-interval-minutes']).toBeUndefined();
+      expect(updated.server?.port).toBe(8317);
+      expect(JSON.stringify(updated)).not.toContain('quota-refresh');
       harness.unmount();
     });
 
-    it('validates upstream retry limits as integers and quota cadence as non-negative numbers', () => {
+    it('validates quota cadence as a non-negative number', () => {
       const values = {
         ...DEFAULT_VISUAL_VALUES,
-        upstreamErrorRetryLimit: '1.5',
         quotaRefreshIntervalMinutes: '-1',
       };
       const errors = getVisualConfigValidationErrors(values);
-      expect(errors.upstreamErrorRetryLimit).toBe('integer');
       expect(errors.quotaRefreshIntervalMinutes).toBe('non_negative_number');
     });
 
@@ -2048,7 +2039,7 @@ describe('provider transient retries', () => {
         'config-version: 8',
         'routing:',
         '  retry:',
-        '    upstream-error-retry-limit: 0',
+        '    max-retry-interval: 1',
         '',
       ].join('\n'),
     },
@@ -2120,7 +2111,7 @@ describe('provider transient retries', () => {
       'config-version: 8',
       'routing:',
       '  retry:',
-      '    upstream-error-retry-limit: 0',
+      '    max-retry-interval: 9',
       '',
     ].join('\n');
 
@@ -2144,7 +2135,8 @@ describe('provider transient retries', () => {
       'provider-transient-retries'?: unknown;
     };
     expect(updated.routing?.retry?.['provider-transient-retries']).toBe(2);
-    expect(updated.routing?.retry?.['upstream-error-retry-limit']).toBe(0);
+    expect(updated.routing?.retry?.['max-retry-interval']).toBe(9);
+    expect(updated.routing?.retry?.['upstream-error-retry-limit']).toBeUndefined();
     expect(updated['provider-transient-retries']).toBeUndefined();
 
     act(() => {
@@ -2155,9 +2147,9 @@ describe('provider transient retries', () => {
     harness.unmount();
   });
 
-  it('writes the legacy flat key without changing upstream-error-retry-limit', () => {
+  it('writes the legacy flat key without changing max-retry-interval', () => {
     const harness = mountUseVisualConfig(supportedProviderTransientRetries);
-    const yaml = ['port: 8317', 'upstream-error-retry-limit: 0', ''].join('\n');
+    const yaml = ['port: 8317', 'max-retry-interval: 9', ''].join('\n');
 
     act(() => {
       expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
@@ -2169,7 +2161,8 @@ describe('provider transient retries', () => {
       unknown
     >;
     expect(updated['provider-transient-retries']).toBe(2);
-    expect(updated['upstream-error-retry-limit']).toBe(0);
+    expect(updated['max-retry-interval']).toBe(9);
+    expect(updated['upstream-error-retry-limit']).toBeUndefined();
     expect(updated.routing).toBeUndefined();
     harness.unmount();
   });
@@ -2251,5 +2244,200 @@ describe('provider transient retries', () => {
     }
     expect(new Set(labels).size).toBe(labels.length);
     expect(new Set(maxErrors).size).toBe(maxErrors.length);
+  });
+});
+
+const supportedRequestRetry = { serverVersion: '8.0.77+1.11.0' };
+
+describe('request retry rounds', () => {
+  it.each([
+    ['8.0.77+1.11.0', true],
+    ['v8.0.77+1.11.0', true],
+    ['8.0.77+1.11.1', true],
+    ['8.0.78+1.0.0', true],
+    ['8.0.77+1.10.0', false],
+    ['8.0.77+1.10.9', false],
+    ['8.0.77+1.9.9', false],
+    ['8.0.76+9.9.9', false],
+    ['8.0.77', false],
+    ['v8.0.11', false],
+    ['dev', false],
+    ['', false],
+    [null, false],
+  ] as const)('treats Core %s as unbounded=%s', (serverVersion, expected) => {
+    expect(supportsRequestRetryUnbounded(serverVersion)).toBe(expected);
+  });
+
+  it.each([
+    { layout: 'legacy', yaml: 'port: 8317\n' },
+    {
+      layout: 'v8',
+      yaml: ['config-version: 8', 'routing:', '  retry: {}', ''].join('\n'),
+    },
+  ])('shows -1 and does not write request-retry when the $layout key is absent', ({ yaml }) => {
+    const harness = mountUseVisualConfig(supportedRequestRetry);
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+    });
+
+    expect(harness.getCurrent().visualValues.requestRetry).toBe('-1');
+    expect(harness.getCurrent().visualValues.requestRetryUnboundedSupported).toBe(true);
+    expect(harness.getCurrent().visualDirty).toBe(false);
+    expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+    expect(yaml).not.toContain('upstream-error-retry-limit');
+    harness.unmount();
+  });
+
+  it('keeps an empty display and non-negative validation before Core 8.0.77+1.11.0', () => {
+    const harness = mountUseVisualConfig({ serverVersion: '8.0.77+1.10.0' });
+    const yaml = ['config-version: 8', 'routing:', '  retry: {}', ''].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+    });
+    expect(harness.getCurrent().visualValues.requestRetry).toBe('');
+    expect(harness.getCurrent().visualValues.requestRetryUnboundedSupported).toBe(false);
+    expect(harness.getCurrent().visualDirty).toBe(false);
+
+    const rejected = getVisualConfigValidationErrors({
+      ...harness.getCurrent().visualValues,
+      requestRetry: '-1',
+    });
+    expect(rejected.requestRetry).toBe('non_negative_integer');
+
+    act(() => {
+      harness.getCurrent().setVisualValues({ requestRetry: '3' });
+    });
+    expect(harness.getCurrent().visualDirty).toBe(true);
+    const updated = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as {
+      routing?: { retry?: Record<string, unknown> };
+    };
+    expect(updated.routing?.retry?.['request-retry']).toBe(3);
+    expect(updated.routing?.retry?.['upstream-error-retry-limit']).toBeUndefined();
+    harness.unmount();
+  });
+
+  it.each(['-1', '0', '20', ''])('accepts %s on a Core that allows -1', (value) => {
+    const errors = getVisualConfigValidationErrors({
+      ...DEFAULT_VISUAL_VALUES,
+      requestRetryUnboundedSupported: true,
+      requestRetry: value,
+    });
+    expect(errors.requestRetry).toBeUndefined();
+  });
+
+  it.each(['-2', '1.5', 'no', '1.0'])('rejects %s on a Core that allows -1', (value) => {
+    const errors = getVisualConfigValidationErrors({
+      ...DEFAULT_VISUAL_VALUES,
+      requestRetryUnboundedSupported: true,
+      requestRetry: value,
+    });
+    expect(errors.requestRetry).toBe('request_retry');
+  });
+
+  it('tracks dirtiness against the displayed -1 default and writes only when it changes', () => {
+    const harness = mountUseVisualConfig(supportedRequestRetry);
+    const yaml = ['config-version: 8', 'routing:', '  retry: {}', ''].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+    });
+    expect(harness.getCurrent().visualDirty).toBe(false);
+
+    act(() => {
+      harness.getCurrent().setVisualValues({ requestRetry: '-1' });
+    });
+    expect(harness.getCurrent().visualDirty).toBe(false);
+    expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+
+    act(() => {
+      harness.getCurrent().setVisualValues({ requestRetry: '20' });
+    });
+    expect(harness.getCurrent().visualDirty).toBe(true);
+    const updated = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as {
+      routing?: { retry?: Record<string, unknown> };
+    };
+    expect(updated.routing?.retry?.['request-retry']).toBe(20);
+    expect(updated.routing?.retry?.['upstream-error-retry-limit']).toBeUndefined();
+
+    act(() => {
+      harness.getCurrent().setVisualValues({ requestRetry: '-1' });
+    });
+    expect(harness.getCurrent().visualDirty).toBe(false);
+    expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+    harness.unmount();
+  });
+
+  it('writes v8 routing.retry.request-retry and does not write upstream-error-retry-limit', () => {
+    const harness = mountUseVisualConfig(supportedRequestRetry);
+    const yaml = [
+      'config-version: 8',
+      'routing:',
+      '  retry:',
+      '    request-retry: 4',
+      '    upstream-error-retry-limit: 9',
+      '',
+    ].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+      harness.getCurrent().setVisualValues({ requestRetry: '-1' });
+    });
+
+    expect(harness.getCurrent().visualDirty).toBe(true);
+    const written = harness.getCurrent().applyVisualChangesToYaml(yaml);
+    const updated = parseYaml(written) as {
+      routing?: { retry?: Record<string, unknown> };
+    };
+    expect(updated.routing?.retry?.['request-retry']).toBe(-1);
+    expect(updated.routing?.retry?.['upstream-error-retry-limit']).toBe(9);
+    expect(written.match(/upstream-error-retry-limit/g)).toEqual(['upstream-error-retry-limit']);
+
+    act(() => {
+      harness.getCurrent().setVisualValues({ requestRetry: '0' });
+    });
+    const zeroed = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as {
+      routing?: { retry?: Record<string, unknown> };
+    };
+    expect(zeroed.routing?.retry?.['request-retry']).toBe(0);
+    expect(zeroed.routing?.retry?.['upstream-error-retry-limit']).toBe(9);
+    harness.unmount();
+  });
+
+  it('writes the legacy flat request-retry key without adding upstream-error-retry-limit', () => {
+    const harness = mountUseVisualConfig(supportedRequestRetry);
+    const yaml = ['port: 8317', 'request-retry: 4', ''].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+      harness.getCurrent().setVisualValues({ requestRetry: '0' });
+    });
+
+    const written = harness.getCurrent().applyVisualChangesToYaml(yaml);
+    const updated = parseYaml(written) as Record<string, unknown>;
+    expect(updated['request-retry']).toBe(0);
+    expect(updated['upstream-error-retry-limit']).toBeUndefined();
+    expect(updated.routing).toBeUndefined();
+    expect(written).not.toContain('upstream-error-retry-limit');
+    harness.unmount();
+  });
+
+  it('keeps request-retry labels and drops the upstream control in every locale', () => {
+    const locales = [enLocale, zhCNLocale, zhTWLocale, ruLocale];
+    const labels = locales.map(
+      (locale) => locale.config_management.visual.sections.network.request_retry
+    );
+    const errors = locales.map((locale) => locale.config_management.visual.validation.request_retry);
+
+    for (const locale of locales) {
+      const network = locale.config_management.visual.sections.network;
+      expect(network.request_retry.trim()).not.toBe('');
+      expect(locale.config_management.visual.validation.request_retry.trim()).not.toBe('');
+      expect(network).not.toHaveProperty('request_retry_hint');
+      expect(network).not.toHaveProperty('upstream_error_retry_limit');
+      expect(network).not.toHaveProperty('upstream_error_retry_limit_hint');
+    }
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(new Set(errors).size).toBe(errors.length);
   });
 });

@@ -15,7 +15,6 @@ export type VisualConfigFieldPath =
   | 'redisUsageQueueRetentionSeconds'
   | 'transientErrorCooldownSeconds'
   | 'requestRetry'
-  | 'upstreamErrorRetryLimit'
   | 'providerTransientRetries'
   | 'maxRetryCredentials'
   | 'maxRetryInterval'
@@ -31,6 +30,7 @@ export type VisualConfigValidationErrorCode =
   | 'non_negative_integer'
   | 'non_negative_number'
   | 'integer'
+  | 'request_retry'
   | 'max_20'
   | 'duration'
   | 'retention_seconds_range';
@@ -129,7 +129,7 @@ export type VisualConfigValues = {
   forceModelPrefix: boolean;
   passthroughHeaders: boolean;
   requestRetry: string;
-  upstreamErrorRetryLimit: string;
+  requestRetryUnboundedSupported: boolean;
   providerTransientRetries: string;
   providerTransientRetriesSupported: boolean;
   maxRetryCredentials: string;
@@ -212,7 +212,7 @@ export const DEFAULT_VISUAL_VALUES: VisualConfigValues = {
   forceModelPrefix: false,
   passthroughHeaders: false,
   requestRetry: '',
-  upstreamErrorRetryLimit: '-1',
+  requestRetryUnboundedSupported: false,
   providerTransientRetries: '6',
   providerTransientRetriesSupported: false,
   maxRetryCredentials: '',

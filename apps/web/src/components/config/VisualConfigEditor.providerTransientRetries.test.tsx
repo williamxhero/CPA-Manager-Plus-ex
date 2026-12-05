@@ -77,7 +77,8 @@ describe('provider transient retries control', () => {
     });
     expect(input?.props.hint).toBeUndefined();
     expect(input?.props.placeholder).toBeUndefined();
-    expect(text).toContain('config_management.visual.sections.network.upstream_error_retry_limit');
+    expect(text).toContain('config_management.visual.sections.network.request_retry');
+    expect(text).not.toContain('upstream_error_retry_limit');
     expect(text).toContain(
       'config_management.visual.sections.network.transient_error_cooldown_seconds'
     );
@@ -107,10 +108,59 @@ describe('provider transient retries control', () => {
 
     expect(findRetryInput(renderer)).toBeUndefined();
     expect(text).not.toContain(LABEL);
-    expect(text).toContain('config_management.visual.sections.network.upstream_error_retry_limit');
+    expect(text).toContain('config_management.visual.sections.network.request_retry');
+    expect(text).not.toContain('upstream_error_retry_limit');
     expect(text).toContain(
       'config_management.visual.sections.network.transient_error_cooldown_seconds'
     );
+    act(() => renderer.unmount());
+  });
+});
+
+const REQUEST_LABEL = 'config_management.visual.sections.network.request_retry';
+
+describe('request retry control', () => {
+  it('shows the loaded value without a hint when Core accepts -1', () => {
+    const { renderer, onChange } = renderEditor({
+      requestRetryUnboundedSupported: true,
+      requestRetry: '-1',
+    });
+    const input = renderer.root.findAllByType(Input).find((item) => item.props.label === REQUEST_LABEL);
+    const text = JSON.stringify(renderer.toJSON());
+
+    expect(input?.props).toMatchObject({
+      type: 'number',
+      step: '1',
+      value: '-1',
+    });
+    expect(input?.props.hint).toBeUndefined();
+    expect(input?.props.placeholder).toBeUndefined();
+    expect(text).not.toContain('upstream_error_retry_limit');
+
+    act(() => {
+      input?.props.onChange({ target: { value: '0' } });
+    });
+    expect(onChange).toHaveBeenCalledWith({ requestRetry: '0' });
+    act(() => renderer.unmount());
+  });
+
+  it('keeps the previous placeholder when Core does not accept -1', () => {
+    const { renderer } = renderEditor();
+    const input = renderer.root.findAllByType(Input).find((item) => item.props.label === REQUEST_LABEL);
+    expect(input?.props.placeholder).toBe('3');
+    expect(input?.props.hint).toBeUndefined();
+    expect(input?.props.value).toBe('');
+    act(() => renderer.unmount());
+  });
+
+  it('shows the request-retry validation error on the field', () => {
+    const { renderer } = renderEditor(
+      { requestRetryUnboundedSupported: true, requestRetry: '-2' },
+      { requestRetry: 'request_retry' }
+    );
+    const input = renderer.root.findAllByType(Input).find((item) => item.props.label === REQUEST_LABEL);
+    expect(input?.props.error).toBe('config_management.visual.validation.request_retry');
+    expect(input?.props.hint).toBeUndefined();
     act(() => renderer.unmount());
   });
 });

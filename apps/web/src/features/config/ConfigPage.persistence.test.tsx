@@ -102,8 +102,8 @@ vi.mock('@/components/config/VisualConfigEditor', () => ({
         />
         <button
           type="button"
-          data-test="change-upstream-retry"
-          onClick={() => onChange({ upstreamErrorRetryLimit: '3' })}
+          data-test="change-request-retry"
+          onClick={() => onChange({ requestRetry: '-1' })}
         />
         <button
           type="button"
@@ -614,29 +614,47 @@ describe('ConfigPage CPA v8 visual persistence', () => {
     expect(mocks.saveConfigYaml).not.toHaveBeenCalled();
   });
 
-  it('persists the upstream error retry limit through the canonical routing retry path', async () => {
+  it('persists request retry through the canonical routing retry path', async () => {
     mocks.useRealVisualConfig = true;
-    let serverYaml = 'config-version: 8\nrouting:\n  retry: {}\n';
+    mocks.serverVersion = '8.0.77+1.11.0';
+    let serverYaml = 'config-version: 8\nrouting:\n  retry:\n    request-retry: 4\n';
     mocks.fetchConfigYaml.mockImplementation(async () => serverYaml);
     mocks.saveConfigYaml.mockImplementation(async (yaml: string) => {
       serverYaml = yaml;
     });
 
     await mountPage();
-    await click('change-upstream-retry');
+    await click('change-request-retry');
     await clickSave();
     await click('confirm-save');
 
     const parsed = parseYaml(serverYaml, { merge: true }) as {
       routing?: { retry?: Record<string, unknown> };
     };
-    expect(parsed.routing?.retry?.['upstream-error-retry-limit']).toBe(3);
+    expect(parsed.routing?.retry?.['request-retry']).toBe(-1);
+    expect(parsed.routing?.retry?.['upstream-error-retry-limit']).toBeUndefined();
+    expect(serverYaml).not.toContain('upstream-error-retry-limit');
+  });
+
+  it('rejects request retry -1 on a Core older than 8.0.77+1.11.0', async () => {
+    mocks.useRealVisualConfig = true;
+    mocks.serverVersion = '8.0.77+1.10.0';
+    mocks.fetchConfigYaml.mockImplementation(
+      async () => 'config-version: 8\nrouting:\n  retry:\n    request-retry: 4\n'
+    );
+
+    await mountPage();
+    await click('change-request-retry');
+
+    const saveButton = renderer?.root.findByProps({ 'aria-label': 'config_management.save' });
+    expect(saveButton?.props.disabled).toBe(true);
+    expect(mocks.saveConfigYaml).not.toHaveBeenCalled();
   });
 
   it('persists same-provider retries through the canonical routing retry path', async () => {
     mocks.useRealVisualConfig = true;
     mocks.serverVersion = '8.0.77+1.10.0';
-    let serverYaml = 'config-version: 8\nrouting:\n  retry:\n    upstream-error-retry-limit: 0\n';
+    let serverYaml = 'config-version: 8\nrouting:\n  retry: {}\n';
     mocks.fetchConfigYaml.mockImplementation(async () => serverYaml);
     mocks.saveConfigYaml.mockImplementation(async (yaml: string) => {
       serverYaml = yaml;
@@ -651,7 +669,8 @@ describe('ConfigPage CPA v8 visual persistence', () => {
       routing?: { retry?: Record<string, unknown> };
     };
     expect(parsed.routing?.retry?.['provider-transient-retries']).toBe(2);
-    expect(parsed.routing?.retry?.['upstream-error-retry-limit']).toBe(0);
+    expect(parsed.routing?.retry?.['upstream-error-retry-limit']).toBeUndefined();
+    expect(serverYaml).not.toContain('upstream-error-retry-limit');
   });
 
   it('leaves same-provider retries out of an untouched visual save', async () => {
