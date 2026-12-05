@@ -75,14 +75,16 @@ describe('provider transient retries control', () => {
       step: '1',
       value: '6',
     });
-    expect(input?.props.hint).toBeUndefined();
+    expect(input?.props.hint).toBe(
+      'config_management.visual.sections.network.provider_transient_retries_hint'
+    );
     expect(input?.props.placeholder).toBeUndefined();
     expect(text).toContain('config_management.visual.sections.network.request_retry');
     expect(text).not.toContain('upstream_error_retry_limit');
     expect(text).not.toContain(
       'config_management.visual.sections.network.transient_error_cooldown_seconds'
     );
-    expect(text).not.toContain('provider_transient_retries_hint');
+    expect(text).toContain('provider_transient_retries_hint');
 
     act(() => {
       input?.props.onChange({ target: { value: '2' } });
@@ -98,7 +100,9 @@ describe('provider transient retries control', () => {
     );
     const input = findRetryInput(renderer);
     expect(input?.props.error).toBe('config_management.visual.validation.max_20');
-    expect(input?.props.hint).toBeUndefined();
+    expect(input?.props.hint).toBe(
+      'config_management.visual.sections.network.provider_transient_retries_hint'
+    );
     act(() => renderer.unmount());
   });
 
@@ -132,8 +136,8 @@ describe('request retry control', () => {
       type: 'number',
       step: '1',
       value: '-1',
+      hint: 'config_management.visual.sections.network.request_retry_hint',
     });
-    expect(input?.props.hint).toBeUndefined();
     expect(input?.props.placeholder).toBeUndefined();
     expect(text).not.toContain('upstream_error_retry_limit');
 
@@ -148,7 +152,9 @@ describe('request retry control', () => {
     const { renderer } = renderEditor();
     const input = renderer.root.findAllByType(Input).find((item) => item.props.label === REQUEST_LABEL);
     expect(input?.props.placeholder).toBe('3');
-    expect(input?.props.hint).toBeUndefined();
+    expect(input?.props.hint).toBe(
+      'config_management.visual.sections.network.request_retry_hint'
+    );
     expect(input?.props.value).toBe('');
     act(() => renderer.unmount());
   });
@@ -160,7 +166,9 @@ describe('request retry control', () => {
     );
     const input = renderer.root.findAllByType(Input).find((item) => item.props.label === REQUEST_LABEL);
     expect(input?.props.error).toBe('config_management.visual.validation.request_retry');
-    expect(input?.props.hint).toBeUndefined();
+    expect(input?.props.hint).toBe(
+      'config_management.visual.sections.network.request_retry_hint'
+    );
     act(() => renderer.unmount());
   });
 });
@@ -202,17 +210,20 @@ describe('network retry control order', () => {
     expect(labels).not.toContain(RETRY_LABELS.maxInterval);
     expect(text).not.toContain('transient_error_cooldown_seconds');
     expect(text).not.toContain('upstream_error_retry_limit');
-    expect(text).not.toContain('max_retry_credentials_hint');
-    expect(text).not.toContain('min_retry_interval_hint');
+    expect(text).toContain('max_retry_credentials_hint');
+    expect(text).toContain('min_retry_interval_hint');
 
-    for (const label of [
-      RETRY_LABELS.request,
-      RETRY_LABELS.provider,
-      RETRY_LABELS.minInterval,
-      RETRY_LABELS.credentials,
-    ]) {
+    const expectedHints: Record<string, string> = {
+      [RETRY_LABELS.request]: 'config_management.visual.sections.network.request_retry_hint',
+      [RETRY_LABELS.provider]:
+        'config_management.visual.sections.network.provider_transient_retries_hint',
+      [RETRY_LABELS.minInterval]: 'config_management.visual.sections.network.min_retry_interval_hint',
+      [RETRY_LABELS.credentials]:
+        'config_management.visual.sections.network.max_retry_credentials_hint',
+    };
+    for (const [label, hint] of Object.entries(expectedHints)) {
       const input = renderer.root.findAllByType(Input).find((item) => item.props.label === label);
-      expect(input?.props.hint).toBeUndefined();
+      expect(input?.props.hint).toBe(hint);
     }
 
     const interval = renderer.root
@@ -252,7 +263,9 @@ describe('network retry control order', () => {
       .find((item) => item.props.label === RETRY_LABELS.credentials);
     expect(intervalInput?.props.hint).toBeUndefined();
     expect(intervalInput?.props.value).toBe('9');
-    expect(credentialsInput?.props.hint).toBeUndefined();
+    expect(credentialsInput?.props.hint).toBe(
+      'config_management.visual.sections.network.max_retry_credentials_hint'
+    );
     act(() => renderer.unmount());
   });
 });

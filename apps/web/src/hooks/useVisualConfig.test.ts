@@ -2224,10 +2224,13 @@ describe('provider transient retries', () => {
     harness.unmount();
   });
 
-  it('keeps the label and max-20 error in every locale', () => {
+  it('keeps the label, hint, and max-20 error in every locale', () => {
     const locales = [enLocale, zhCNLocale, zhTWLocale, ruLocale];
     const labels = locales.map(
       (locale) => locale.config_management.visual.sections.network.provider_transient_retries
+    );
+    const hints = locales.map(
+      (locale) => locale.config_management.visual.sections.network.provider_transient_retries_hint
     );
     const maxErrors = locales.map((locale) => locale.config_management.visual.validation.max_20);
 
@@ -2235,14 +2238,15 @@ describe('provider transient retries', () => {
       expect(
         locale.config_management.visual.sections.network.provider_transient_retries.trim()
       ).not.toBe('');
+      expect(
+        locale.config_management.visual.sections.network.provider_transient_retries_hint.trim()
+      ).not.toBe('');
       expect(locale.config_management.visual.validation.max_20.trim()).not.toBe('');
       expect(locale.config_management.visual.validation.integer.trim()).not.toBe('');
       expect(locale.config_management.visual.validation.non_negative_integer.trim()).not.toBe('');
-      expect(locale.config_management.visual.sections.network).not.toHaveProperty(
-        'provider_transient_retries_hint'
-      );
     }
     expect(new Set(labels).size).toBe(labels.length);
+    expect(new Set(hints).size).toBe(hints.length);
     expect(new Set(maxErrors).size).toBe(maxErrors.length);
   });
 });
@@ -2427,17 +2431,21 @@ describe('request retry rounds', () => {
     const labels = locales.map(
       (locale) => locale.config_management.visual.sections.network.request_retry
     );
+    const hints = locales.map(
+      (locale) => locale.config_management.visual.sections.network.request_retry_hint
+    );
     const errors = locales.map((locale) => locale.config_management.visual.validation.request_retry);
 
     for (const locale of locales) {
       const network = locale.config_management.visual.sections.network;
       expect(network.request_retry.trim()).not.toBe('');
+      expect(network.request_retry_hint.trim()).not.toBe('');
       expect(locale.config_management.visual.validation.request_retry.trim()).not.toBe('');
-      expect(network).not.toHaveProperty('request_retry_hint');
       expect(network).not.toHaveProperty('upstream_error_retry_limit');
       expect(network).not.toHaveProperty('upstream_error_retry_limit_hint');
     }
     expect(new Set(labels).size).toBe(labels.length);
+    expect(new Set(hints).size).toBe(hints.length);
     expect(new Set(errors).size).toBe(errors.length);
   });
 });
@@ -2736,10 +2744,10 @@ describe('minimum retry interval', () => {
       expect(network.min_retry_interval).toBe(item.min_retry_interval);
       expect(network.max_retry_credentials).toBe(item.max_retry_credentials);
       expect(network.max_retry_interval.trim()).not.toBe('');
-      expect(network).not.toHaveProperty('request_retry_hint');
-      expect(network).not.toHaveProperty('provider_transient_retries_hint');
-      expect(network).not.toHaveProperty('min_retry_interval_hint');
-      expect(network).not.toHaveProperty('max_retry_credentials_hint');
+      expect(network.request_retry_hint.trim()).not.toBe('');
+      expect(network.provider_transient_retries_hint.trim()).not.toBe('');
+      expect(network.min_retry_interval_hint.trim()).not.toBe('');
+      expect(network.max_retry_credentials_hint.trim()).not.toBe('');
       expect(network).not.toHaveProperty('max_retry_interval_hint');
       expect(network).not.toHaveProperty('transient_error_cooldown_seconds');
       expect(network).not.toHaveProperty('transient_error_cooldown_seconds_hint');

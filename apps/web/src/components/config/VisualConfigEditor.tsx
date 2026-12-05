@@ -1022,6 +1022,7 @@ export function VisualConfigEditor({
                   value={values.requestRetry}
                   onChange={(e) => onChange({ requestRetry: e.target.value })}
                   disabled={disabled}
+                  hint={t('config_management.visual.sections.network.request_retry_hint')}
                   error={requestRetryError}
                 />
                 {values.providerTransientRetriesSupported ? (
@@ -1036,6 +1037,9 @@ export function VisualConfigEditor({
                     value={values.providerTransientRetries}
                     onChange={(e) => onChange({ providerTransientRetries: e.target.value })}
                     disabled={disabled}
+                    hint={t(
+                      'config_management.visual.sections.network.provider_transient_retries_hint'
+                    )}
                     error={providerTransientRetriesError}
                   />
                 ) : null}
@@ -1050,6 +1054,11 @@ export function VisualConfigEditor({
                   value={values.minRetryInterval}
                   onChange={(e) => onChange({ minRetryInterval: e.target.value })}
                   disabled={disabled}
+                  hint={
+                    values.minRetryIntervalSupported
+                      ? t('config_management.visual.sections.network.min_retry_interval_hint')
+                      : undefined
+                  }
                   error={minRetryIntervalError}
                 />
                 <Input
@@ -1059,6 +1068,7 @@ export function VisualConfigEditor({
                   value={values.maxRetryCredentials}
                   onChange={(e) => onChange({ maxRetryCredentials: e.target.value })}
                   disabled={disabled}
+                  hint={t('config_management.visual.sections.network.max_retry_credentials_hint')}
                   error={maxRetryCredentialsError}
                 />
                 <Input
