@@ -1,632 +1,756 @@
 {
-  "requirements": [
-    {
-      "id": "CPAMP-01",
-      "title": "Composed Manager version",
-      "priority": "P0",
-      "contract": "A normal Manager build reports the exact checked-in source+fork version, with a numeric version triple on each side.",
-      "surface": [
-        "buildinfo.Version",
-        "VERSION"
-      ],
-      "files": [
-        "VERSION",
-        "apps/manager-server/internal/buildinfo/buildinfo.go",
-        "apps/manager-server/internal/buildinfo/version_generated.go"
-      ],
-      "tests": [
-        "apps/manager-server/internal/buildinfo::TestCompiledVersionMatchesFile",
-        "apps/manager-server/internal/buildinfo::TestGeneratedVersionShape"
-      ],
-      "forbid": [
-        "(?m)^var Version\\s*=\\s*\"dev\"\\s*$"
-      ],
-      "guard": {},
-      "notes": "Hub -Check passed for 1.14.10+2.0.2 (2.3s); its script owns the generated Go file. Windows: go test -count=1 -json ./... from apps/manager-server passed in 195.9s (110 skipped top-level tests, including opt-in fixtures)."
-    },
-    {
-      "id": "CPAMP-02",
-      "title": "Embedded fork Web panel",
-      "priority": "P0",
-      "contract": "With no disk override, /management.html serves the fork Web bundle with the current release version and the fork credential navigation and API markers.",
-      "surface": [
-        "/management.html",
-        "apps/web production build"
-      ],
-      "files": [
-        "apps/manager-server/internal/httpapi/server.go",
-        "apps/manager-server/internal/httpapi/web/management.html",
-        "apps/web/vite.config.ts",
-        "bin/release/package-native.sh"
-      ],
-      "tests": [
-        "apps/manager-server/internal/httpapi::TestEmbeddedPanelServesCurrentForkBuild"
-      ],
-      "forbid": [
-        "<h1>CPA Manager Server</h1>\\s*<p>管理面板尚未内置到当前二进制"
-      ],
-      "guard": {},
-      "notes": "With VERSION set to the repository VERSION, npm run build passed in 66.9s; its apps/web/dist/index.html was copied to the embedded panel. The HTTP test checks markers, not byte identity or browser execution."
-    },
-    {
-      "id": "CPAMP-03",
-      "title": "EX brand assets",
-      "priority": "P0",
-      "contract": "The generator reproduces the EX assets, including the pixel glyph at 16px; the panel header shows one EX mark and provider assets stay untouched.",
-      "surface": [
-        "Panel header",
-        "/favicon.ico",
-        "/apple-touch-icon.png"
-      ],
-      "files": [
-        "bin/branding/generate-cpamp-ex-assets.py",
-        "apps/web/index.html",
-        "apps/web/src/components/layout/MainLayout.tsx",
-        "apps/manager-server/internal/httpapi/web/favicon.ico",
-        "apps/manager-server/internal/httpapi/web/apple-touch-icon.png"
-      ],
-      "tests": [
-        "apps/web/src/components/layout/MainLayout.dashboard.test.tsx::Panel branding > renders one badged symbol and no separate EX in the header brand",
-        "tests/cpampExBranding.test.mjs::CPAMP EX 16px favicon pixel glyph > draws EX as whole white pixels on the blue corner chip",
-        "tests/cpampExBranding.test.mjs::CPAMP EX fork branding > never stamps an EX marker onto third-party provider icons"
-      ],
-      "forbid": [
-        "alt=\\{showSidebarLabels\\s*\\?\\s*''\\s*:\\s*'CPA Manager Plus'\\}"
-      ],
-      "guard": {},
-      "notes": "Preserves the #118 rendered guard; the static upstream marker is not a substitute for rendering."
-    },
-    {
-      "id": "CPAMP-04",
-      "title": "Fork entry links",
-      "priority": "P2",
-      "contract": "Manager project, documentation and release links point to this fork while upstream attribution, sync, image and update-channel identities remain upstream.",
-      "surface": [
-        "Dashboard release card",
-        "README",
-        "Docs and project links"
-      ],
-      "files": [
-        "README.md",
-        "apps/web/src/components/layout/MainLayout.tsx",
-        "apps/web/src/features/dashboard/versionReleaseLinks.ts",
-        "apps/docs/.vitepress/config.ts"
-      ],
-      "tests": [
-        "apps/web/src/features/dashboard/versionReleaseLinks.test.ts::dashboard version release links > builds the Manager release URL from a tagged version",
-        "tests/forkEntryLinks.test.mjs::fork project-entry links (SPEC #6) > keeps the original author/LICENSE attribution"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "The repository suite also exercises the project-entry link matrix; L1 does not map dynamic cases."
-    },
-    {
-      "id": "CPAMP-05",
-      "title": "Opt-in fork native and Web releases",
-      "priority": "P2",
-      "contract": "The manual fork release channel requires a reviewed dry-run and exact publication receipt and never claims upstream updater compatibility.",
-      "surface": [
-        "fork-native-web-release.yml",
-        "fork-release-info"
-      ],
-      "files": [
-        ".github/workflows/fork-native-web-release.yml",
-        "bin/release/fork-release-contract.mjs",
-        "bin/release/build-fork-release.mjs",
-        "bin/release/publish-fork-release.mjs"
-      ],
-      "tests": [
-        "tests/forkReleaseContract.test.mjs::fork release identity and content > never claims upstream updater or Docker compatibility",
-        "tests/forkReleaseWorkflow.test.mjs::fork native/web release workflow > requires the exact approved run, attempt, receipt and confirmation for publish"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "Local contract and workflow-policy checks do not dispatch a release."
-    },
-    {
-      "id": "CPAMP-06",
-      "title": "Provider import boundary",
-      "priority": "P1",
-      "contract": "OpenCode Go and Qwen remain independent Go modules; bundled source retains attribution and rejects disallowed artifacts and secrets.",
-      "surface": [
-        "providers/import-boundary.json",
-        "npm run check:providers"
-      ],
-      "files": [
-        "providers/import-boundary.json",
-        "providers/opencode-go/go.mod",
-        "providers/qwen/go.mod",
-        "NOTICE",
-        "bin/release/check-provider-import-boundary.mjs"
-      ],
-      "tests": [
-        "tests/providerImportBoundary.test.mjs::provider import boundary contract > passes on the current repository for every manifest provider state"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "The Manager module must not absorb the provider modules."
-    },
-    {
-      "id": "CPAMP-07",
-      "title": "Provider build and provenance",
-      "priority": "P1",
-      "contract": "The unified provider tools discover both modules and refuse to run Go for an unverified pinned Qwen snapshot.",
-      "surface": [
-        "npm run test:providers",
-        "npm run lint:providers",
-        "npm run build:providers"
-      ],
-      "files": [
-        "bin/release/run-provider-go.mjs",
-        "bin/release/build-providers.mjs",
-        "providers/qwen/CPA_QWEN_SOURCE.json"
-      ],
-      "tests": [
-        "tests/providerBuildScripts.test.mjs::provider Go runner (SPEC5-D) > runs the go subcommand inside each provider module from the repo root",
-        "tests/providerBuildScripts.test.mjs::provider Go runner (SPEC5-D) > fails closed before any Go command when the Qwen consumer receipt is not verified",
-        "tests/providerSnapshotReceipt.test.mjs::Qwen consumer receipt production gate > accepts a fully matching receipt enrolled by the canonical verifier"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "Local receipt cases use isolated synthetic Git sources; the real provider runner additionally needs the canonical Qwen and compatible Core sources."
-    },
-    {
-      "id": "CPAMP-08",
-      "title": "Bundled provider behavior",
-      "priority": "P1",
-      "contract": "Bundled OpenCode Go and Qwen retain the quota contracts consumed by the Accounts panel; their upstreams still own plugin behavior.",
-      "surface": [
-        "OpenCode Go credential quota",
-        "Qwen credential quota"
-      ],
-      "files": [
-        "providers/opencode-go/go.mod",
-        "providers/opencode-go/internal/plugin/management.go",
-        "providers/qwen/CPA_QWEN_SOURCE.json",
-        "providers/qwen/internal/plugin/management.go",
-        "providers/qwen/internal/plugin/management_test.go",
-        "apps/web/src/utils/quota/opencodeGoQuota.ts",
-        "apps/web/src/utils/quota/qwenQuota.ts"
-      ],
-      "tests": [
-        "providers/opencode-go/internal/plugin::TestLegacyQuotaResourceUsesNativeQuotaProvider",
-        "tests/providers/qwenPackagedQuota.test.mjs::runs the pinned Qwen selected-host quota test in the packaged provider",
-        "apps/web/src/utils/quota/opencodeGoQuota.test.ts::OpenCode Go account quota > uses the selected credential and sends only its key identity to the plugin route",
-        "apps/web/src/utils/quota/qwenQuota.test.ts::parseQwenQuota rich cards > selects only the requested identity even when another card appears first or has an error"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "The panel tests cover consumer behavior only. The offline plugin nodes exercise OpenCode Go native legacy quota and Qwen host selection without attributing an unbound account reading to a credential. Run node --test tests/providers/qwenPackagedQuota.test.mjs separately with CPA_QWEN_CANONICAL_SOURCE at the receipt's clean pinned checkout and CPA_COMPATIBLE_CORE_SOURCE at a compatible SDK checkout. The wrapper verifies provenance and requires run/pass events from the exact node in providers/qwen; it is not in the default top-level repository runner. L2 must collect it explicitly, not count a default suite pass as coverage. Neither fixture exercises live provider traffic."
-    },
-    {
-      "id": "CPAMP-09",
-      "title": "Scoped credential quota",
-      "priority": "P0",
-      "contract": "Quota reports windows for the selected credential, grants no wallet or admission authority and fails closed on old or malformed hosts. Codex can supply optional plan, completeness and selected model-query status.",
-      "surface": [
-        "/usage-service/credential-quota",
-        "/usage-service/resource-capabilities"
-      ],
-      "files": [
-        "apps/manager-server/internal/http/router/router.go",
-        "apps/manager-server/internal/http/controller/credentialquota/handler.go",
-        "apps/manager-server/internal/service/credentialquota/service.go",
-        "apps/manager-server/internal/service/resourcecapability/credential_quota.go"
-      ],
-      "tests": [
-        "apps/manager-server/internal/httpapi::TestCredentialQuotaOldAndMalformedContractsRemainUnknown",
-        "apps/manager-server/internal/httpapi::TestCredentialQuotaRejectsStaleIssuedIdentityBeforeUpstreamQuery",
-        "apps/manager-server/internal/httpapi::TestCredentialQuotaPlanRefreshReadback"
-      ],
-      "forbid": [
-        "\\bh\\.App\\.CredentialQuotaService\\.Start\\(ctx,\\s*q\\)"
-      ],
-      "guard": {},
-      "notes": "Preserves the read-only gate=false and policy_locked=true boundary; no live Core claim. Historic direct controller Start bypassed the scoped refresh coordinator."
-    },
-    {
-      "id": "CPAMP-10",
-      "title": "Official balance first source (retired)",
-      "priority": "P0",
-      "contract": "Official balance, matching and browser enrollment are absent from the Manager API and panel.",
-      "surface": [
-        "/usage-service/official-balance (retired)"
-      ],
-      "files": [
-        "apps/manager-server/internal/http/router/router.go"
-      ],
-      "tests": [
-        "apps/manager-server/internal/httpapi::TestPaidAccessRoutesRemoved"
-      ],
-      "forbid": [
-        "\\bmux\\.HandleFunc\\(\"/usage-service/official-balance(?:/[^\"\\r\\n]*)?\","
-      ],
-      "guard": {},
-      "notes": "Retired in bbb23bc3a (routes and panel removed); f3699174f deleted obsolete acceptance tests. Retained storage does not imply a live route.",
-      "retired": true
-    },
-    {
-      "id": "CPAMP-11",
-      "title": "Credential-only full refresh",
-      "priority": "P0",
-      "contract": "Hourly and manual refresh coordinate the same native quota sources, persist attempt state and fail closed without inventory; paid wallet requests are rejected.",
-      "surface": [
-        "/usage-service/full-refresh"
-      ],
-      "files": [
-        "apps/manager-server/internal/service/fullrefresh/scheduler.go",
-        "apps/manager-server/internal/service/fullrefresh/coordinator.go",
-        "apps/manager-server/internal/service/fullrefresh/service.go"
-      ],
-      "tests": [
-        "apps/manager-server/internal/httpapi::TestFullRefreshUnavailableInventoryIsNotEmptySuccess",
-        "apps/manager-server/internal/httpapi::TestFullRefreshNativeScheduleSurvivesSQLiteReopen",
-        "apps/manager-server/internal/service/fullrefresh::TestSourceScheduleKeyNativeAttemptFieldsDoNotChangeSource",
-        "apps/manager-server/internal/httpapi::TestPaidAccessRoutesRemoved"
-      ],
-      "forbid": [
-        "\\bofficial\\.SetCompletionObserver\\(s\\.completedOfficial\\)",
-        "\\bplanWallets\\(p\\)"
-      ],
-      "guard": {},
-      "notes": "The native-only loopback fixture reopens SQLite and reads persisted attempt and due time through the public API, then verifies that restart does not query early and the hourly tick refreshes once. The saved schedule is not Core evidence; the legacy paid-route restart fixture is not a witness for this contract."
-    },
-    {
-      "id": "CPAMP-12",
-      "title": "Independent native quota auto-pause",
-      "priority": "P0",
-      "contract": "Native quota evidence drives owned pause and recovery. Saved intent follows the current binding and authenticated recovery clears the owned credential hold, not unrelated holds. Retired paid evidence is not replayed.",
-      "surface": [
-        "/usage-service/credential-policy",
-        "/usage-service/credential-policy/resume"
-      ],
-      "files": [
-        "apps/manager-server/internal/service/credentialpolicy/reconcile.go",
-        "apps/manager-server/internal/service/credentialpolicy/quota_auto_stop.go",
-        "apps/manager-server/internal/service/credentialpolicy/resume.go",
-        "apps/manager-server/internal/service/credentialpolicy/association_evidence.go",
-        "apps/manager-server/internal/http/router/router.go"
-      ],
-      "tests": [
-        "apps/manager-server/internal/service/credentialpolicy::TestQuotaAutoStopSyncRestoresSavedIntentAndPropagatesOFF",
-        "apps/manager-server/internal/service/credentialpolicy::TestCredentialPolicyCompletionDistinguishesNoRecordFromNonParticipation",
-        "apps/manager-server/internal/service/credentialpolicy::TestGateSnapshotConfirmsClearWhenDriftedRowRemoved",
-        "apps/manager-server/internal/httpapi::TestCredentialPolicyRequiresPanelAuthorization",
-        "apps/manager-server/internal/httpapi::TestCredentialPolicyResumeClearsOnlyCurrentOwnersHold",
-        "apps/manager-server/internal/httpapi::TestCredentialGateActualOwnResumePreservesOtherOwnerAndHistoricalOff"
-      ],
-      "forbid": [
-        "\\bs\\.Store\\.CredentialAssociationEvidenceForPolicy\\(ctx,\\s*state\\.SubjectID\\)"
-      ],
-      "guard": {},
-      "notes": "Offline Manager route witnesses check panel auth, rejecting a foreign owner or stale generation, and one scoped clear of a drifted own hold with the foreign hold still in Core's scripted readback. The fixture does not prove Core applied anything. The separate genuine Core owner-recovery fixture (CORE_GATE_CONSUMER_ENABLED=1 with a provenance-checked Core binary) was skipped; real Core recovery remains opt-in evidence."
-    },
-    {
-      "id": "CPAMP-13",
-      "title": "Provider funds policy and coupled gate (retired)",
-      "priority": "P0",
-      "contract": "Manager no longer serves funds policy, migration, recovery or provider gate endpoints, or runs the old policy worker.",
-      "surface": [
-        "/usage-service/provider-policy (retired)",
-        "/usage-service/provider-gate (retired)"
-      ],
-      "files": [
-        "apps/manager-server/internal/http/router/router.go",
-        "apps/manager-server/internal/app/context.go"
-      ],
-      "tests": [
-        "apps/manager-server/internal/httpapi::TestPaidAccessRoutesRemoved"
-      ],
-      "forbid": [
-        "\\bmux\\.HandleFunc\\(\"/usage-service/provider-(?:policy|gate)(?:/[^\"\\r\\n]*)?\",",
-        "\\bout\\.ProviderPolicyService\\.BindCoordinator\\("
-      ],
-      "guard": {},
-      "notes": "Retired in bbb23bc3a; f3699174f deleted the obsolete recovery-route test. Read-only provider-auto-state remains, including historical holds.",
-      "retired": true
-    },
-    {
-      "id": "CPAMP-14",
-      "title": "Resource capability negotiation",
-      "priority": "P1",
-      "contract": "Inventory and bindings advertise only capability confirmed by the host; unavailable has a reason, and local locks or persisted policy are not acknowledgments.",
-      "surface": [
-        "/usage-service/resource-capabilities?inventory=1&bindings=1"
-      ],
-      "files": [
-        "apps/manager-server/internal/service/resourcecapability/contract.go",
-        "apps/manager-server/internal/service/resourcecapability/inventory.go",
-        "apps/manager-server/internal/service/resourcecapability/service.go"
-      ],
-      "tests": [
-        "apps/manager-server/internal/httpapi::TestResourceCapabilitiesTruthfulSupport",
-        "apps/manager-server/internal/httpapi::TestResourceCapabilitiesPersistedPolicyAndEnvLocksAreNotACK"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "The HTTP tests use synthetic host contracts."
-    },
-    {
-      "id": "CPAMP-15",
-      "title": "Native quota and status presentation",
-      "priority": "P1",
-      "contract": "The Accounts and Provider UI presents native quota, Credits and status while suppressing retired paid balance and money-policy presentation.",
-      "surface": [
-        "Accounts quota views",
-        "Provider quota inventory"
-      ],
-      "files": [
-        "apps/web/src/components/quota/CommonQuotaInventoryPanel.tsx",
-        "apps/web/src/components/providers/ProviderTable/ProviderTable.tsx",
-        "apps/web/src/features/accounts/model/accountListPresentation.ts"
-      ],
-      "tests": [
-        "apps/web/src/components/quota/CommonQuotaInventoryPanel.test.tsx::shows native selected-key quota and never paid observations",
-        "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > keeps rolling window usage visible across refreshes and detail drawer reopen"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "The paid-access configuration page is not a funds dashboard."
-    },
-    {
-      "id": "CPAMP-16",
-      "title": "Credential-targeted re-login",
-      "priority": "P1",
-      "contract": "An expired Codex row has one targeted re-login entry. Targeted re-login updates the selected credential in place without creating another entry or renaming its file, confirms adoption, refreshes quota and models for that credential and reports a later refresh failure separately.",
-      "surface": [
-        "Accounts re-login and quota refresh"
-      ],
-      "files": [
-        "apps/web/src/features/accounts/model/accountDirectReauth.ts",
-        "apps/web/src/features/accounts/model/accountReauth.ts",
-        "apps/web/src/features/accounts/AccountsPage.tsx"
-      ],
-      "tests": [
-        "apps/web/src/features/accounts/model/accountDirectReauth.test.ts::accountDirectReauth > never confirms a different account ID even when the email is unchanged",
-        "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > offers one targeted re-login on an expired Codex table row",
-        "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > offers one targeted re-login on an expired Codex grid card",
-        "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > reports a post-adoption quota failure separately from the confirmed reauthentication"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "Panel tests cover the single visible action, same-account confirmation and separate refresh warning. The additional adopted-credential refresh cases at query versions 7 and 0 use .each and run in Vitest but are not L1 nodes. Core owns the on-disk no-rename/no-new-entry guarantee; panel compatibility with historical replacement files is not proof of that cross-repo contract. No real OAuth or provider traffic. Prior Windows npm run test:web passed in 101.0s (5389 passed, 1 skipped)."
-    },
-    {
-      "id": "CPAMP-17",
-      "title": "Workspace navigation",
-      "priority": "P2",
-      "contract": "Related pages share workspace tabs; legacy access links resolve to their workspace. Switching Accounts views keeps search on the same connection; replacing the connection or logging out discards the previous scope's filters.",
-      "surface": [
-        "/accounts",
-        "/plan-credentials",
-        "/oauth",
-        "Workspace tabs"
-      ],
-      "files": [
-        "apps/web/src/components/layout/accessNavigation.ts",
-        "apps/web/src/components/layout/usageMonitoringNavigation.ts",
-        "apps/web/src/router/MainRoutes.tsx",
-        "apps/web/src/stores/workspaceConnectionState.ts",
-        "apps/web/src/hooks/useWorkspaceConnectionRoute.ts"
-      ],
-      "tests": [
-        "apps/web/src/components/layout/accessNavigation.test.ts::access navigation > groups Accounts views, plan credentials and login into the access workspace",
-        "apps/web/src/components/layout/accessNavigation.test.ts::access navigation > switches Accounts views without losing filters or unrelated search parameters",
-        "apps/web/src/components/layout/MainLayout.dashboard.test.tsx::Access navigation > opens the legacy credential and OAuth routes in one workspace and remembers the list search",
-        "apps/web/src/components/layout/MainLayout.dashboard.test.tsx::Access navigation > redirects the legacy inspection bookmark and drops its search on connection change",
-        "apps/web/src/stores/workspaceConnectionState.test.ts::workspace connection state > keeps filters within one connection and drops them after key changes or logout",
-        "apps/web/src/stores/workspaceConnectionState.test.ts::workspace connection state > allows a fresh bookmark but does not expose its filters to a replacement connection"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "Literal routes guard the exported mapping; the rendered workspace exercises the legacy server inspection redirect and the connection-key reset on return from OAuth. Store/hook witnesses cover logout, fresh bookmarks and retention of unrelated search parameters."
-    },
-    {
-      "id": "CPAMP-18",
-      "title": "Connection-scoped last-known-good data",
-      "priority": "P1",
-      "contract": "Refresh retains previously successful data, preserves independent detail loading and ignores out-of-date results from a previous request or connection.",
-      "surface": [
-        "Accounts, dashboard and detail refresh"
-      ],
-      "files": [
-        "apps/web/src/features/accounts/hooks/useAccountsWorkspaceRefresh.ts",
-        "apps/web/src/features/accounts/AccountsPage.tsx",
-        "apps/web/src/stores/workspaceConnectionState.ts",
-        "docs/development/data-loading-and-refresh.md"
-      ],
-      "tests": [
-        "apps/web/src/features/pageRefresh.test.tsx::page refresh interactions > retains dashboard auxiliary snapshots across real partial meta refresh failures",
-        "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > does not restart an in-flight full history load on cadence refresh",
-        "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > ignores a completed host quota refresh after an A-B-A connection round trip"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "Covers retained data, independent details and connection-epoch fencing."
-    },
-    {
-      "id": "CPAMP-19",
-      "title": "Plan credentials and provider key aliases",
-      "priority": "P1",
-      "contract": "The fixed plan credentials page supports protected editing and manual plugin credentials; admins can manage provider-scoped aliases without modifying provider keys.",
-      "surface": [
-        "/plan-credentials",
-        "/v0/management/provider-key-aliases"
-      ],
-      "files": [
-        "apps/web/src/features/planCredentials/PlanCredentialsPage.tsx",
-        "apps/manager-server/internal/http/controller/providerkeyalias/handler.go",
-        "apps/manager-server/internal/service/providerkeyalias/service.go",
-        "apps/manager-server/internal/repository/providerkeyalias/repository.go",
-        "bin/release/reapply-provider-alias.sh"
-      ],
-      "tests": [
-        "apps/manager-server/internal/httpapi::TestProviderKeyAliasesSaveLoadAndDelete",
-        "apps/web/src/features/planCredentials/PlanCredentialsPage.test.tsx::PlanCredentialsPage > renders one module per plan plugin with host field names, labels, placeholders and zh-CN title",
-        "apps/web/src/features/authFiles/hooks/useAuthFileConfigurationEditor.test.tsx::useAuthFileConfigurationEditor > does not expose or save a draft from a previous CPA connection"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "HTTP test exercises admin authorization, create/read/delete, duplicate rejection and same-hash provider isolation with a temporary SQLite database."
-    },
-    {
-      "id": "CPAMP-20",
-      "title": "Guarded local Manager deployment tooling",
-      "priority": "P1",
-      "contract": "Windows tooling validates the candidate and backs up, verifies and rolls back replacements on failure. Linux tooling is retained but does not authorize deployment.",
-      "surface": [
-        "ops/windows/deploy-cpamp.ps1",
-        "ops/windows/build-local-stack.py",
-        "ops/linux/deploy-cpamp.sh"
-      ],
-      "files": [
-        "ops/windows/deploy-cpamp.ps1",
-        "ops/windows/build-local-stack.py",
-        "ops/linux/deploy-cpamp.sh",
-        "tests/windows/deploy-cpamp.tests.ps1"
-      ],
-      "tests": [
-        "tests/windows/test_build_local_stack.py::unittest:BuildSourceGateTest.test_source_ref_drift_is_rejected_before_build",
-        "tests/windows/test_build_local_stack.py::unittest:BuildSourceGateTest.test_manifest_publication_failure_never_leaves_an_accepted_receipt",
-        "tests/windows/deploy-cpamp.test.ps1::case:rolled-back"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "Prior build suite: python -B tests/windows/test_build_local_stack.py -v passed 7 fixture-only cases in 56.2s. The Windows -Case rolled-back witness runs the existing fault-injected replacement and verifies restored binary hash, panel and loopback health in a disposable site with a fake SCM. No actual Windows or Linux deployment was run."
-    },
-    {
-      "id": "CPAMP-21",
-      "title": "Repository runner and CI scope",
-      "priority": "P1",
-      "contract": "The repository runner selects top-level guards on native Windows with explicit POSIX and Native Control separation; change classification selects the affected CI jobs.",
-      "surface": [
-        "npm run test:repo",
-        "npm run test:repo:installer",
-        "PR check classification"
-      ],
-      "files": [
-        "bin/test-repo.mjs",
-        "bin/ci/classify-pr-checks.mjs",
-        ".github/workflows/pr-check.yml"
-      ],
-      "tests": [
-        "tests/repoTestRunner.test.mjs::repository test runner CLI > enumerates only top-level test files, sorted, with the existing native-script exclusion",
-        "tests/repoTestRunner.test.mjs::repository test runner CLI > runs only the POSIX installer on request, or fails explicitly on Windows",
-        "tests/prCheckClassifier.test.mjs::PR check classifier > runs Linux, Windows SQLite, and Docker checks for manager-server changes"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "Windows npm run test:repo passed 524 tests in 278.9s, before npm run test:web. POSIX installer and Native Control are separate; local classification checks are not a GitHub Actions run. Node 24.19.0 was used locally, not the CI pin 24.22.1."
-    },
-    {
-      "id": "CPAMP-22",
-      "title": "Documentation and upstream README archive",
-      "priority": "P2",
-      "contract": "The fork README documents shipped changes, the English upstream README is archived, and VitePress navigation resolves in both languages.",
-      "surface": [
-        "README.md",
-        "README-source.md",
-        "VitePress site"
-      ],
-      "files": [
-        "README.md",
-        "README-source.md",
-        "apps/docs/.vitepress/config.ts"
-      ],
-      "tests": [
-        "tests/docsContentIntegrity.test.mjs::documentation content integrity > keeps local VitePress navigation and sidebar links resolvable",
-        "tests/docsContentIntegrity.test.mjs::documentation content integrity > keeps README discovery language and primary docs entry points"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "Static site integrity checks do not publish the docs."
-    },
-    {
-      "id": "CPAMP-23",
-      "title": "Current Codex plan evidence",
-      "priority": "P0",
-      "contract": "Only current and sufficiently fresh evidence for the same Codex credential and binding overrides the inventory plan; list, detail and filters agree and late pre-login evidence cannot return.",
-      "surface": [
-        "Accounts list, detail and plan filter"
-      ],
-      "files": [
-        "apps/web/src/features/accounts/model/codexDisplayPlan.ts",
-        "apps/web/src/features/accounts/model/accountSubscriptionPresentation.ts",
-        "apps/web/src/features/accounts/AccountsPage.tsx"
-      ],
-      "tests": [
-        "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > resolves the selected Codex refresh plan consistently in list, detail and filter",
-        "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > keeps adopted Free with no last_refresh after a late old host query and remount"
-      ],
-      "forbid": [
-        "const effectivePlanType\\s*=\\s*row\\.provider === 'qwen' && input\\.qwenQuota\\?\\.status === 'error'\\s*\\?\\s*null\\s*:\\s*normalizeStringValue\\(\\s*\\(row\\.provider === 'qwen' \\? qwenPlanTierLabel\\(qwenQuota\\?\\.plan\\) : codexQuota\\?\\.planType\\)"
-      ],
-      "guard": {},
-      "notes": "6472b28a7 replaced the old raw Codex quota plan fallback before the login-inventory plan."
-    },
-    {
-      "id": "CPAMP-24",
-      "title": "Complete Codex main-window inventory",
-      "priority": "P0",
-      "contract": "Only explicitly complete evidence for the same Codex binding retires missing main windows; stale/partial/failed reads cannot restore them and model scopes remain independent.",
-      "surface": [
-        "Accounts quota list and detail"
-      ],
-      "files": [
-        "apps/web/src/features/accounts/model/credentialQuotaListWindows.ts",
-        "apps/web/src/features/accounts/model/credentialQuotaWindowCache.ts",
-        "apps/web/src/features/accounts/AccountsPage.tsx"
-      ],
-      "tests": [
-        "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows > retires only main windows after an explicitly complete Codex inventory",
-        "apps/manager-server/internal/httpapi::TestCredentialQuotaPlanRefreshReadback"
-      ],
-      "forbid": [
-        "export function mergeCredentialQuotaListWindows\\(\\s*local:\\s*AccountQuotaDisplayWindow\\[\\],\\s*credential:\\s*AccountQuotaDisplayWindow\\[\\]\\s*,?\\s*\\)"
-      ],
-      "guard": {},
-      "notes": "Accounts also runs the retained failed/partial/omitted variants. The two-argument exported implementation predates completeness-based retirement (5bdf98abd)."
-    },
-    {
-      "id": "CPAMP-25",
-      "title": "Selected Codex model readback",
-      "priority": "P1",
-      "contract": "Selected manual quota refresh (including confirmed re-login) can request model readback; if it is not updated, keep known models and expose that status. Automatic quota refresh does not add model queries.",
-      "surface": [
-        "Selected Accounts refresh",
-        "Credential model list"
-      ],
-      "files": [
-        "apps/manager-server/internal/service/fullrefresh/coordinator.go",
-        "apps/web/src/features/authFiles/hooks/useAuthFilesModels.ts",
-        "apps/web/src/features/accounts/AccountsPage.tsx"
-      ],
-      "tests": [
-        "apps/manager-server/internal/httpapi::TestSelectedCredentialQuotaModelQueryIntent",
-        "apps/web/src/features/authFiles/hooks/useAuthFilesModels.test.tsx::useAuthFilesModels > keeps known models and marks provider refresh as not updated instead of showing an empty catalog"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "Published models do not replace local aliases, priorities or exclusions; no live Core readback is claimed."
-    },
-    {
-      "id": "CPAMP-26",
-      "title": "Admin v8 plugin config proxy",
-      "priority": "P1",
-      "contract": "An authenticated Manager admin can forward supported GET, PUT and DELETE plugin-config calls to the configured Core on the collection or single-plugin path.",
-      "surface": [
-        "/v8/management/config/plugins/configs"
-      ],
-      "files": [
-        "apps/manager-server/internal/http/router/router.go",
-        "apps/manager-server/internal/http/controller/proxy/handler.go"
-      ],
-      "tests": [
-        "apps/manager-server/internal/httpapi::TestServerCompatV8PluginConfigProxy"
-      ],
-      "forbid": [],
-      "guard": {},
-      "notes": "Tests use a loopback Core substitute, not a deployed instance."
-    }
-  ]
+    "requirements":  [
+                         {
+                             "id":  "CPAMP-01",
+                             "title":  "Composed Manager version",
+                             "priority":  "P0",
+                             "contract":  "A normal Manager build reports the exact checked-in source+fork version, with a numeric version triple on each side.",
+                             "surface":  [
+                                             "buildinfo.Version",
+                                             "VERSION"
+                                         ],
+                             "files":  [
+                                           "VERSION",
+                                           "apps/manager-server/internal/buildinfo/buildinfo.go",
+                                           "apps/manager-server/internal/buildinfo/version_generated.go"
+                                       ],
+                             "tests":  [
+                                           "apps/manager-server/internal/buildinfo::TestCompiledVersionMatchesFile",
+                                           "apps/manager-server/internal/buildinfo::TestGeneratedVersionShape"
+                                       ],
+                             "forbid":  [
+                                            "(?m)^var Version\\s*=\\s*\"dev\"\\s*$"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "command":  "upstream-washout origin/main on protected files ; apps/manager-server/internal/buildinfo::TestCompiledVersionMatchesFile \u0026\u0026 apps/manager-server/internal/buildinfo::TestGeneratedVersionShape",
+                                           "result":  "washout -\u003e red; files restored on primary",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "no separable introduce commit; proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "Hub -Check passed for 1.14.10+2.0.2 (2.3s); its script owns the generated Go file. Windows: go test -count=1 -json ./... from apps/manager-server passed in 195.9s (110 skipped top-level tests, including opt-in fixtures)."
+                         },
+                         {
+                             "id":  "CPAMP-02",
+                             "title":  "Embedded fork Web panel",
+                             "priority":  "P0",
+                             "contract":  "With no disk override, /management.html serves the fork Web bundle with the current release version and the fork credential navigation and API markers.",
+                             "surface":  [
+                                             "/management.html",
+                                             "apps/web production build"
+                                         ],
+                             "files":  [
+                                           "apps/manager-server/internal/httpapi/server.go",
+                                           "apps/manager-server/internal/httpapi/web/management.html",
+                                           "apps/web/vite.config.ts",
+                                           "bin/release/package-native.sh"
+                                       ],
+                             "tests":  [
+                                           "apps/manager-server/internal/httpapi::TestEmbeddedPanelServesCurrentForkBuild"
+                                       ],
+                             "forbid":  [
+                                            "\u003ch1\u003eCPA Manager Server\u003c/h1\u003e\\s*\u003cp\u003e管理面板尚未内置到当前二进制"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "command":  "upstream-washout origin/main on protected files ; apps/manager-server/internal/httpapi::TestEmbeddedPanelServesCurrentForkBuild",
+                                           "result":  "washout -\u003e red; files restored on primary",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "no separable introduce commit; proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "With VERSION set to the repository VERSION, npm run build passed in 66.9s; its apps/web/dist/index.html was copied to the embedded panel. The HTTP test checks markers, not byte identity or browser execution."
+                         },
+                         {
+                             "id":  "CPAMP-03",
+                             "title":  "EX brand assets",
+                             "priority":  "P0",
+                             "contract":  "The generator reproduces the EX assets, including the pixel glyph at 16px; the panel header shows one EX mark and provider assets stay untouched.",
+                             "surface":  [
+                                             "Panel header",
+                                             "/favicon.ico",
+                                             "/apple-touch-icon.png"
+                                         ],
+                             "files":  [
+                                           "bin/branding/generate-cpamp-ex-assets.py",
+                                           "apps/web/index.html",
+                                           "apps/web/src/components/layout/MainLayout.tsx",
+                                           "apps/manager-server/internal/httpapi/web/favicon.ico",
+                                           "apps/manager-server/internal/httpapi/web/apple-touch-icon.png"
+                                       ],
+                             "tests":  [
+                                           "apps/web/src/components/layout/MainLayout.dashboard.test.tsx::Panel branding \u003e renders one badged symbol and no separate EX in the header brand",
+                                           "tests/cpampExBranding.test.mjs::CPAMP EX 16px favicon pixel glyph \u003e draws EX as whole white pixels on the blue corner chip",
+                                           "tests/cpampExBranding.test.mjs::CPAMP EX fork branding \u003e never stamps an EX marker onto third-party provider icons"
+                                       ],
+                             "forbid":  [
+                                            "alt=\\{showSidebarLabels\\s*\\?\\s*\u0027\u0027\\s*:\\s*\u0027CPA Manager Plus\u0027\\}"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "command":  "upstream-washout origin/main on protected files ; apps/web/src/components/layout/MainLayout.dashboard.test.tsx::Panel branding \u003e renders one badged symbol and no separate EX in the header brand \u0026\u0026 tests/cpampExBranding.test.mjs::CPAMP EX 16px favicon pixel glyph \u003e draws EX as whole white pixels on the blue corner chip \u0026\u0026 tests/cpampExBranding.test.mjs::CPAMP EX fork branding \u003e never stamps an EX marker onto third-party provider icons",
+                                           "result":  "washout -\u003e red; files restored on primary",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "no separable introduce commit; proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "Preserves the #118 rendered guard; the static upstream marker is not a substitute for rendering."
+                         },
+                         {
+                             "id":  "CPAMP-04",
+                             "title":  "Fork entry links",
+                             "priority":  "P2",
+                             "contract":  "Manager project, documentation and release links point to this fork while upstream attribution, sync, image and update-channel identities remain upstream.",
+                             "surface":  [
+                                             "Dashboard release card",
+                                             "README",
+                                             "Docs and project links"
+                                         ],
+                             "files":  [
+                                           "README.md",
+                                           "apps/web/src/components/layout/MainLayout.tsx",
+                                           "apps/web/src/features/dashboard/versionReleaseLinks.ts",
+                                           "apps/docs/.vitepress/config.ts"
+                                       ],
+                             "tests":  [
+                                           "apps/web/src/features/dashboard/versionReleaseLinks.test.ts::dashboard version release links \u003e builds the Manager release URL from a tagged version",
+                                           "tests/forkEntryLinks.test.mjs::fork project-entry links (SPEC #6) \u003e keeps the original author/LICENSE attribution"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "The repository suite also exercises the project-entry link matrix; L1 does not map dynamic cases."
+                         },
+                         {
+                             "id":  "CPAMP-05",
+                             "title":  "Opt-in fork native and Web releases",
+                             "priority":  "P2",
+                             "contract":  "The manual fork release channel requires a reviewed dry-run and exact publication receipt and never claims upstream updater compatibility.",
+                             "surface":  [
+                                             "fork-native-web-release.yml",
+                                             "fork-release-info"
+                                         ],
+                             "files":  [
+                                           ".github/workflows/fork-native-web-release.yml",
+                                           "bin/release/fork-release-contract.mjs",
+                                           "bin/release/build-fork-release.mjs",
+                                           "bin/release/publish-fork-release.mjs"
+                                       ],
+                             "tests":  [
+                                           "tests/forkReleaseContract.test.mjs::fork release identity and content \u003e never claims upstream updater or Docker compatibility",
+                                           "tests/forkReleaseWorkflow.test.mjs::fork native/web release workflow \u003e requires the exact approved run, attempt, receipt and confirmation for publish"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Local contract and workflow-policy checks do not dispatch a release."
+                         },
+                         {
+                             "id":  "CPAMP-06",
+                             "title":  "Provider import boundary",
+                             "priority":  "P1",
+                             "contract":  "OpenCode Go and Qwen remain independent Go modules; bundled source retains attribution and rejects disallowed artifacts and secrets.",
+                             "surface":  [
+                                             "providers/import-boundary.json",
+                                             "npm run check:providers"
+                                         ],
+                             "files":  [
+                                           "providers/import-boundary.json",
+                                           "providers/opencode-go/go.mod",
+                                           "providers/qwen/go.mod",
+                                           "NOTICE",
+                                           "bin/release/check-provider-import-boundary.mjs"
+                                       ],
+                             "tests":  [
+                                           "tests/providerImportBoundary.test.mjs::provider import boundary contract \u003e passes on the current repository for every manifest provider state"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "The Manager module must not absorb the provider modules."
+                         },
+                         {
+                             "id":  "CPAMP-07",
+                             "title":  "Provider build and provenance",
+                             "priority":  "P1",
+                             "contract":  "The unified provider tools discover both modules and refuse to run Go for an unverified pinned Qwen snapshot.",
+                             "surface":  [
+                                             "npm run test:providers",
+                                             "npm run lint:providers",
+                                             "npm run build:providers"
+                                         ],
+                             "files":  [
+                                           "bin/release/run-provider-go.mjs",
+                                           "bin/release/build-providers.mjs",
+                                           "providers/qwen/CPA_QWEN_SOURCE.json"
+                                       ],
+                             "tests":  [
+                                           "tests/providerBuildScripts.test.mjs::provider Go runner (SPEC5-D) \u003e runs the go subcommand inside each provider module from the repo root",
+                                           "tests/providerBuildScripts.test.mjs::provider Go runner (SPEC5-D) \u003e fails closed before any Go command when the Qwen consumer receipt is not verified",
+                                           "tests/providerSnapshotReceipt.test.mjs::Qwen consumer receipt production gate \u003e accepts a fully matching receipt enrolled by the canonical verifier"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Local receipt cases use isolated synthetic Git sources; the real provider runner additionally needs the canonical Qwen and compatible Core sources."
+                         },
+                         {
+                             "id":  "CPAMP-08",
+                             "title":  "Bundled provider behavior",
+                             "priority":  "P1",
+                             "contract":  "Bundled OpenCode Go and Qwen retain the quota contracts consumed by the Accounts panel; their upstreams still own plugin behavior.",
+                             "surface":  [
+                                             "OpenCode Go credential quota",
+                                             "Qwen credential quota"
+                                         ],
+                             "files":  [
+                                           "providers/opencode-go/go.mod",
+                                           "providers/opencode-go/internal/plugin/management.go",
+                                           "providers/qwen/CPA_QWEN_SOURCE.json",
+                                           "providers/qwen/internal/plugin/management.go",
+                                           "providers/qwen/internal/plugin/management_test.go",
+                                           "apps/web/src/utils/quota/opencodeGoQuota.ts",
+                                           "apps/web/src/utils/quota/qwenQuota.ts"
+                                       ],
+                             "tests":  [
+                                           "providers/opencode-go/internal/plugin::TestLegacyQuotaResourceUsesNativeQuotaProvider",
+                                           "tests/providers/qwenPackagedQuota.test.mjs::runs the pinned Qwen selected-host quota test in the packaged provider",
+                                           "apps/web/src/utils/quota/opencodeGoQuota.test.ts::OpenCode Go account quota \u003e uses the selected credential and sends only its key identity to the plugin route",
+                                           "apps/web/src/utils/quota/qwenQuota.test.ts::parseQwenQuota rich cards \u003e selects only the requested identity even when another card appears first or has an error"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "The panel tests cover consumer behavior only. The offline plugin nodes exercise OpenCode Go native legacy quota and Qwen host selection without attributing an unbound account reading to a credential. Run node --test tests/providers/qwenPackagedQuota.test.mjs separately with CPA_QWEN_CANONICAL_SOURCE at the receipt\u0027s clean pinned checkout and CPA_COMPATIBLE_CORE_SOURCE at a compatible SDK checkout. The wrapper verifies provenance and requires run/pass events from the exact node in providers/qwen; it is not in the default top-level repository runner. L2 must collect it explicitly, not count a default suite pass as coverage. Neither fixture exercises live provider traffic."
+                         },
+                         {
+                             "id":  "CPAMP-09",
+                             "title":  "Scoped credential quota",
+                             "priority":  "P0",
+                             "contract":  "Quota reports windows for the selected credential, grants no wallet or admission authority and fails closed on old or malformed hosts. Codex can supply optional plan, completeness and selected model-query status.",
+                             "surface":  [
+                                             "/usage-service/credential-quota",
+                                             "/usage-service/resource-capabilities"
+                                         ],
+                             "files":  [
+                                           "apps/manager-server/internal/http/router/router.go",
+                                           "apps/manager-server/internal/http/controller/credentialquota/handler.go",
+                                           "apps/manager-server/internal/service/credentialquota/service.go",
+                                           "apps/manager-server/internal/service/resourcecapability/credential_quota.go"
+                                       ],
+                             "tests":  [
+                                           "apps/manager-server/internal/httpapi::TestCredentialQuotaOldAndMalformedContractsRemainUnknown",
+                                           "apps/manager-server/internal/httpapi::TestCredentialQuotaRejectsStaleIssuedIdentityBeforeUpstreamQuery",
+                                           "apps/manager-server/internal/httpapi::TestCredentialQuotaPlanRefreshReadback"
+                                       ],
+                             "forbid":  [
+                                            "\\bh\\.App\\.CredentialQuotaService\\.Start\\(ctx,\\s*q\\)"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "command":  "upstream-washout origin/main on protected files ; apps/manager-server/internal/httpapi::TestCredentialQuotaOldAndMalformedContractsRemainUnknown \u0026\u0026 apps/manager-server/internal/httpapi::TestCredentialQuotaRejectsStaleIssuedIdentityBeforeUpstreamQuery \u0026\u0026 apps/manager-server/internal/httpapi::TestCredentialQuotaPlanRefreshReadback",
+                                           "result":  "washout -\u003e red; files restored on primary",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "no separable introduce commit; proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "Preserves the read-only gate=false and policy_locked=true boundary; no live Core claim. Historic direct controller Start bypassed the scoped refresh coordinator."
+                         },
+                         {
+                             "id":  "CPAMP-10",
+                             "title":  "Official balance first source (retired)",
+                             "priority":  "P0",
+                             "contract":  "Official balance, matching and browser enrollment are absent from the Manager API and panel.",
+                             "surface":  [
+                                             "/usage-service/official-balance (retired)"
+                                         ],
+                             "files":  [
+                                           "apps/manager-server/internal/http/router/router.go"
+                                       ],
+                             "tests":  [
+                                           "apps/manager-server/internal/httpapi::TestPaidAccessRoutesRemoved"
+                                       ],
+                             "forbid":  [
+                                            "\\bmux\\.HandleFunc\\(\"/usage-service/official-balance(?:/[^\"\\r\\n]*)?\","
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Retired in bbb23bc3a (routes and panel removed); f3699174f deleted obsolete acceptance tests. Retained storage does not imply a live route.",
+                             "retired":  true
+                         },
+                         {
+                             "id":  "CPAMP-11",
+                             "title":  "Credential-only full refresh",
+                             "priority":  "P0",
+                             "contract":  "Hourly and manual refresh coordinate the same native quota sources, persist attempt state and fail closed without inventory; paid wallet requests are rejected.",
+                             "surface":  [
+                                             "/usage-service/full-refresh"
+                                         ],
+                             "files":  [
+                                           "apps/manager-server/internal/service/fullrefresh/scheduler.go",
+                                           "apps/manager-server/internal/service/fullrefresh/coordinator.go",
+                                           "apps/manager-server/internal/service/fullrefresh/service.go"
+                                       ],
+                             "tests":  [
+                                           "apps/manager-server/internal/httpapi::TestFullRefreshUnavailableInventoryIsNotEmptySuccess",
+                                           "apps/manager-server/internal/httpapi::TestFullRefreshNativeScheduleSurvivesSQLiteReopen",
+                                           "apps/manager-server/internal/service/fullrefresh::TestSourceScheduleKeyNativeAttemptFieldsDoNotChangeSource",
+                                           "apps/manager-server/internal/httpapi::TestPaidAccessRoutesRemoved"
+                                       ],
+                             "forbid":  [
+                                            "\\bofficial\\.SetCompletionObserver\\(s\\.completedOfficial\\)",
+                                            "\\bplanWallets\\(p\\)"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "command":  "upstream-washout origin/main on protected files ; apps/manager-server/internal/httpapi::TestFullRefreshUnavailableInventoryIsNotEmptySuccess \u0026\u0026 apps/manager-server/internal/httpapi::TestFullRefreshNativeScheduleSurvivesSQLiteReopen \u0026\u0026 apps/manager-server/internal/service/fullrefresh::TestSourceScheduleKeyNativeAttemptFieldsDoNotChangeSource \u0026\u0026 apps/manager-server/internal/httpapi::TestPaidAccessRoutesRemoved",
+                                           "result":  "washout -\u003e red; files restored on primary",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "no separable introduce commit; proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "The native-only loopback fixture reopens SQLite and reads persisted attempt and due time through the public API, then verifies that restart does not query early and the hourly tick refreshes once. The saved schedule is not Core evidence; the legacy paid-route restart fixture is not a witness for this contract."
+                         },
+                         {
+                             "id":  "CPAMP-12",
+                             "title":  "Independent native quota auto-pause",
+                             "priority":  "P0",
+                             "contract":  "Native quota evidence drives owned pause and recovery. Saved intent follows the current binding and authenticated recovery clears the owned credential hold, not unrelated holds. Retired paid evidence is not replayed.",
+                             "surface":  [
+                                             "/usage-service/credential-policy",
+                                             "/usage-service/credential-policy/resume"
+                                         ],
+                             "files":  [
+                                           "apps/manager-server/internal/service/credentialpolicy/reconcile.go",
+                                           "apps/manager-server/internal/service/credentialpolicy/quota_auto_stop.go",
+                                           "apps/manager-server/internal/service/credentialpolicy/resume.go",
+                                           "apps/manager-server/internal/service/credentialpolicy/association_evidence.go",
+                                           "apps/manager-server/internal/http/router/router.go"
+                                       ],
+                             "tests":  [
+                                           "apps/manager-server/internal/service/credentialpolicy::TestQuotaAutoStopSyncRestoresSavedIntentAndPropagatesOFF",
+                                           "apps/manager-server/internal/service/credentialpolicy::TestCredentialPolicyCompletionDistinguishesNoRecordFromNonParticipation",
+                                           "apps/manager-server/internal/service/credentialpolicy::TestGateSnapshotConfirmsClearWhenDriftedRowRemoved",
+                                           "apps/manager-server/internal/httpapi::TestCredentialPolicyRequiresPanelAuthorization",
+                                           "apps/manager-server/internal/httpapi::TestCredentialPolicyResumeClearsOnlyCurrentOwnersHold",
+                                           "apps/manager-server/internal/httpapi::TestCredentialGateActualOwnResumePreservesOtherOwnerAndHistoricalOff"
+                                       ],
+                             "forbid":  [
+                                            "\\bs\\.Store\\.CredentialAssociationEvidenceForPolicy\\(ctx,\\s*state\\.SubjectID\\)"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "command":  "upstream-washout origin/main on protected files ; apps/manager-server/internal/service/credentialpolicy::TestQuotaAutoStopSyncRestoresSavedIntentAndPropagatesOFF \u0026\u0026 apps/manager-server/internal/service/credentialpolicy::TestCredentialPolicyCompletionDistinguishesNoRecordFromNonParticipation \u0026\u0026 apps/manager-server/internal/service/credentialpolicy::TestGateSnapshotConfirmsClearWhenDriftedRowRemoved \u0026\u0026 apps/manager-server/internal/httpapi::TestCredentialPolicyRequiresPanelAuthorization \u0026\u0026 apps/manager-server/internal/httpapi::TestCredentialPolicyResumeClearsOnlyCurrentOwnersHold \u0026\u0026 apps/manager-server/internal/httpapi::TestCredentialGateActualOwnResumePreservesOtherOwnerAndHistoricalOff",
+                                           "result":  "washout -\u003e red; files restored on primary",
+                                           "proof_method":  "upstream-washout",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "no separable introduce commit; proved via upstream-washout against origin/main"
+                                       },
+                             "notes":  "Offline Manager route witnesses check panel auth, rejecting a foreign owner or stale generation, and one scoped clear of a drifted own hold with the foreign hold still in Core\u0027s scripted readback. The fixture does not prove Core applied anything. The separate genuine Core owner-recovery fixture (CORE_GATE_CONSUMER_ENABLED=1 with a provenance-checked Core binary) was skipped; real Core recovery remains opt-in evidence."
+                         },
+                         {
+                             "id":  "CPAMP-13",
+                             "title":  "Provider funds policy and coupled gate (retired)",
+                             "priority":  "P0",
+                             "contract":  "Manager no longer serves funds policy, migration, recovery or provider gate endpoints, or runs the old policy worker.",
+                             "surface":  [
+                                             "/usage-service/provider-policy (retired)",
+                                             "/usage-service/provider-gate (retired)"
+                                         ],
+                             "files":  [
+                                           "apps/manager-server/internal/http/router/router.go",
+                                           "apps/manager-server/internal/app/context.go"
+                                       ],
+                             "tests":  [
+                                           "apps/manager-server/internal/httpapi::TestPaidAccessRoutesRemoved"
+                                       ],
+                             "forbid":  [
+                                            "\\bmux\\.HandleFunc\\(\"/usage-service/provider-(?:policy|gate)(?:/[^\"\\r\\n]*)?\",",
+                                            "\\bout\\.ProviderPolicyService\\.BindCoordinator\\("
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Retired in bbb23bc3a; f3699174f deleted the obsolete recovery-route test. Read-only provider-auto-state remains, including historical holds.",
+                             "retired":  true
+                         },
+                         {
+                             "id":  "CPAMP-14",
+                             "title":  "Resource capability negotiation",
+                             "priority":  "P1",
+                             "contract":  "Inventory and bindings advertise only capability confirmed by the host; unavailable has a reason, and local locks or persisted policy are not acknowledgments.",
+                             "surface":  [
+                                             "/usage-service/resource-capabilities?inventory=1\u0026bindings=1"
+                                         ],
+                             "files":  [
+                                           "apps/manager-server/internal/service/resourcecapability/contract.go",
+                                           "apps/manager-server/internal/service/resourcecapability/inventory.go",
+                                           "apps/manager-server/internal/service/resourcecapability/service.go"
+                                       ],
+                             "tests":  [
+                                           "apps/manager-server/internal/httpapi::TestResourceCapabilitiesTruthfulSupport",
+                                           "apps/manager-server/internal/httpapi::TestResourceCapabilitiesPersistedPolicyAndEnvLocksAreNotACK"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "The HTTP tests use synthetic host contracts."
+                         },
+                         {
+                             "id":  "CPAMP-15",
+                             "title":  "Native quota and status presentation",
+                             "priority":  "P1",
+                             "contract":  "The Accounts and Provider UI presents native quota, Credits and status while suppressing retired paid balance and money-policy presentation.",
+                             "surface":  [
+                                             "Accounts quota views",
+                                             "Provider quota inventory"
+                                         ],
+                             "files":  [
+                                           "apps/web/src/components/quota/CommonQuotaInventoryPanel.tsx",
+                                           "apps/web/src/components/providers/ProviderTable/ProviderTable.tsx",
+                                           "apps/web/src/features/accounts/model/accountListPresentation.ts"
+                                       ],
+                             "tests":  [
+                                           "apps/web/src/components/quota/CommonQuotaInventoryPanel.test.tsx::shows native selected-key quota and never paid observations",
+                                           "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e keeps rolling window usage visible across refreshes and detail drawer reopen"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "The paid-access configuration page is not a funds dashboard."
+                         },
+                         {
+                             "id":  "CPAMP-16",
+                             "title":  "Credential-targeted re-login",
+                             "priority":  "P1",
+                             "contract":  "An expired Codex row has one targeted re-login entry. Targeted re-login updates the selected credential in place without creating another entry or renaming its file, confirms adoption, refreshes quota and models for that credential and reports a later refresh failure separately.",
+                             "surface":  [
+                                             "Accounts re-login and quota refresh"
+                                         ],
+                             "files":  [
+                                           "apps/web/src/features/accounts/model/accountDirectReauth.ts",
+                                           "apps/web/src/features/accounts/model/accountReauth.ts",
+                                           "apps/web/src/features/accounts/AccountsPage.tsx"
+                                       ],
+                             "tests":  [
+                                           "apps/web/src/features/accounts/model/accountDirectReauth.test.ts::accountDirectReauth \u003e never confirms a different account ID even when the email is unchanged",
+                                           "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e offers one targeted re-login on an expired Codex table row",
+                                           "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e offers one targeted re-login on an expired Codex grid card",
+                                           "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e reports a post-adoption quota failure separately from the confirmed reauthentication"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Panel tests cover the single visible action, same-account confirmation and separate refresh warning. The additional adopted-credential refresh cases at query versions 7 and 0 use .each and run in Vitest but are not L1 nodes. Core owns the on-disk no-rename/no-new-entry guarantee; panel compatibility with historical replacement files is not proof of that cross-repo contract. No real OAuth or provider traffic. Prior Windows npm run test:web passed in 101.0s (5389 passed, 1 skipped)."
+                         },
+                         {
+                             "id":  "CPAMP-17",
+                             "title":  "Workspace navigation",
+                             "priority":  "P2",
+                             "contract":  "Related pages share workspace tabs; legacy access links resolve to their workspace. Switching Accounts views keeps search on the same connection; replacing the connection or logging out discards the previous scope\u0027s filters.",
+                             "surface":  [
+                                             "/accounts",
+                                             "/plan-credentials",
+                                             "/oauth",
+                                             "Workspace tabs"
+                                         ],
+                             "files":  [
+                                           "apps/web/src/components/layout/accessNavigation.ts",
+                                           "apps/web/src/components/layout/usageMonitoringNavigation.ts",
+                                           "apps/web/src/router/MainRoutes.tsx",
+                                           "apps/web/src/stores/workspaceConnectionState.ts",
+                                           "apps/web/src/hooks/useWorkspaceConnectionRoute.ts"
+                                       ],
+                             "tests":  [
+                                           "apps/web/src/components/layout/accessNavigation.test.ts::access navigation \u003e groups Accounts views, plan credentials and login into the access workspace",
+                                           "apps/web/src/components/layout/accessNavigation.test.ts::access navigation \u003e switches Accounts views without losing filters or unrelated search parameters",
+                                           "apps/web/src/components/layout/MainLayout.dashboard.test.tsx::Access navigation \u003e opens the legacy credential and OAuth routes in one workspace and remembers the list search",
+                                           "apps/web/src/components/layout/MainLayout.dashboard.test.tsx::Access navigation \u003e redirects the legacy inspection bookmark and drops its search on connection change",
+                                           "apps/web/src/stores/workspaceConnectionState.test.ts::workspace connection state \u003e keeps filters within one connection and drops them after key changes or logout",
+                                           "apps/web/src/stores/workspaceConnectionState.test.ts::workspace connection state \u003e allows a fresh bookmark but does not expose its filters to a replacement connection"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Literal routes guard the exported mapping; the rendered workspace exercises the legacy server inspection redirect and the connection-key reset on return from OAuth. Store/hook witnesses cover logout, fresh bookmarks and retention of unrelated search parameters."
+                         },
+                         {
+                             "id":  "CPAMP-18",
+                             "title":  "Connection-scoped last-known-good data",
+                             "priority":  "P1",
+                             "contract":  "Refresh retains previously successful data, preserves independent detail loading and ignores out-of-date results from a previous request or connection.",
+                             "surface":  [
+                                             "Accounts, dashboard and detail refresh"
+                                         ],
+                             "files":  [
+                                           "apps/web/src/features/accounts/hooks/useAccountsWorkspaceRefresh.ts",
+                                           "apps/web/src/features/accounts/AccountsPage.tsx",
+                                           "apps/web/src/stores/workspaceConnectionState.ts",
+                                           "docs/development/data-loading-and-refresh.md"
+                                       ],
+                             "tests":  [
+                                           "apps/web/src/features/pageRefresh.test.tsx::page refresh interactions \u003e retains dashboard auxiliary snapshots across real partial meta refresh failures",
+                                           "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e does not restart an in-flight full history load on cadence refresh",
+                                           "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e ignores a completed host quota refresh after an A-B-A connection round trip"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Covers retained data, independent details and connection-epoch fencing."
+                         },
+                         {
+                             "id":  "CPAMP-19",
+                             "title":  "Plan credentials and provider key aliases",
+                             "priority":  "P1",
+                             "contract":  "The fixed plan credentials page supports protected editing and manual plugin credentials; admins can manage provider-scoped aliases without modifying provider keys.",
+                             "surface":  [
+                                             "/plan-credentials",
+                                             "/v0/management/provider-key-aliases"
+                                         ],
+                             "files":  [
+                                           "apps/web/src/features/planCredentials/PlanCredentialsPage.tsx",
+                                           "apps/manager-server/internal/http/controller/providerkeyalias/handler.go",
+                                           "apps/manager-server/internal/service/providerkeyalias/service.go",
+                                           "apps/manager-server/internal/repository/providerkeyalias/repository.go",
+                                           "bin/release/reapply-provider-alias.sh"
+                                       ],
+                             "tests":  [
+                                           "apps/manager-server/internal/httpapi::TestProviderKeyAliasesSaveLoadAndDelete",
+                                           "apps/web/src/features/planCredentials/PlanCredentialsPage.test.tsx::PlanCredentialsPage \u003e renders one module per plan plugin with host field names, labels, placeholders and zh-CN title",
+                                           "apps/web/src/features/authFiles/hooks/useAuthFileConfigurationEditor.test.tsx::useAuthFileConfigurationEditor \u003e does not expose or save a draft from a previous CPA connection"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "HTTP test exercises admin authorization, create/read/delete, duplicate rejection and same-hash provider isolation with a temporary SQLite database."
+                         },
+                         {
+                             "id":  "CPAMP-20",
+                             "title":  "Guarded local Manager deployment tooling",
+                             "priority":  "P1",
+                             "contract":  "Windows tooling validates the candidate and backs up, verifies and rolls back replacements on failure. Linux tooling is retained but does not authorize deployment.",
+                             "surface":  [
+                                             "ops/windows/deploy-cpamp.ps1",
+                                             "ops/windows/build-local-stack.py",
+                                             "ops/linux/deploy-cpamp.sh"
+                                         ],
+                             "files":  [
+                                           "ops/windows/deploy-cpamp.ps1",
+                                           "ops/windows/build-local-stack.py",
+                                           "ops/linux/deploy-cpamp.sh",
+                                           "tests/windows/deploy-cpamp.tests.ps1"
+                                       ],
+                             "tests":  [
+                                           "tests/windows/test_build_local_stack.py::unittest:BuildSourceGateTest.test_source_ref_drift_is_rejected_before_build",
+                                           "tests/windows/test_build_local_stack.py::unittest:BuildSourceGateTest.test_manifest_publication_failure_never_leaves_an_accepted_receipt",
+                                           "tests/windows/deploy-cpamp.test.ps1::case:rolled-back"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Prior build suite: python -B tests/windows/test_build_local_stack.py -v passed 7 fixture-only cases in 56.2s. The Windows -Case rolled-back witness runs the existing fault-injected replacement and verifies restored binary hash, panel and loopback health in a disposable site with a fake SCM. No actual Windows or Linux deployment was run."
+                         },
+                         {
+                             "id":  "CPAMP-21",
+                             "title":  "Repository runner and CI scope",
+                             "priority":  "P1",
+                             "contract":  "The repository runner selects top-level guards on native Windows with explicit POSIX and Native Control separation; change classification selects the affected CI jobs.",
+                             "surface":  [
+                                             "npm run test:repo",
+                                             "npm run test:repo:installer",
+                                             "PR check classification"
+                                         ],
+                             "files":  [
+                                           "bin/test-repo.mjs",
+                                           "bin/ci/classify-pr-checks.mjs",
+                                           ".github/workflows/pr-check.yml"
+                                       ],
+                             "tests":  [
+                                           "tests/repoTestRunner.test.mjs::repository test runner CLI \u003e enumerates only top-level test files, sorted, with the existing native-script exclusion",
+                                           "tests/repoTestRunner.test.mjs::repository test runner CLI \u003e runs only the POSIX installer on request, or fails explicitly on Windows",
+                                           "tests/prCheckClassifier.test.mjs::PR check classifier \u003e runs Linux, Windows SQLite, and Docker checks for manager-server changes"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Windows npm run test:repo passed 524 tests in 278.9s, before npm run test:web. POSIX installer and Native Control are separate; local classification checks are not a GitHub Actions run. Node 24.19.0 was used locally, not the CI pin 24.22.1."
+                         },
+                         {
+                             "id":  "CPAMP-22",
+                             "title":  "Documentation and upstream README archive",
+                             "priority":  "P2",
+                             "contract":  "The fork README documents shipped changes, the English upstream README is archived, and VitePress navigation resolves in both languages.",
+                             "surface":  [
+                                             "README.md",
+                                             "README-source.md",
+                                             "VitePress site"
+                                         ],
+                             "files":  [
+                                           "README.md",
+                                           "README-source.md",
+                                           "apps/docs/.vitepress/config.ts"
+                                       ],
+                             "tests":  [
+                                           "tests/docsContentIntegrity.test.mjs::documentation content integrity \u003e keeps local VitePress navigation and sidebar links resolvable",
+                                           "tests/docsContentIntegrity.test.mjs::documentation content integrity \u003e keeps README discovery language and primary docs entry points"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Static site integrity checks do not publish the docs."
+                         },
+                         {
+                             "id":  "CPAMP-23",
+                             "title":  "Current Codex plan evidence",
+                             "priority":  "P0",
+                             "contract":  "Only current and sufficiently fresh evidence for the same Codex credential and binding overrides the inventory plan; list, detail and filters agree and late pre-login evidence cannot return.",
+                             "surface":  [
+                                             "Accounts list, detail and plan filter"
+                                         ],
+                             "files":  [
+                                           "apps/web/src/features/accounts/model/codexDisplayPlan.ts",
+                                           "apps/web/src/features/accounts/model/accountSubscriptionPresentation.ts",
+                                           "apps/web/src/features/accounts/AccountsPage.tsx"
+                                       ],
+                             "tests":  [
+                                           "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e resolves the selected Codex refresh plan consistently in list, detail and filter",
+                                           "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e keeps adopted Free with no last_refresh after a late old host query and remount"
+                                       ],
+                             "forbid":  [
+                                            "const effectivePlanType\\s*=\\s*row\\.provider === \u0027qwen\u0027 \u0026\u0026 input\\.qwenQuota\\?\\.status === \u0027error\u0027\\s*\\?\\s*null\\s*:\\s*normalizeStringValue\\(\\s*\\(row\\.provider === \u0027qwen\u0027 \\? qwenPlanTierLabel\\(qwenQuota\\?\\.plan\\) : codexQuota\\?\\.planType\\)"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "command":  "targeted-mutation on protected files ; apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e resolves the selected Codex refresh plan consistently in list, detail and filter \u0026\u0026 apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e keeps adopted Free with no last_refresh after a late old host query and remount",
+                                           "result":  "mutation -\u003e red; files restored on primary",
+                                           "proof_method":  "targeted-mutation",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "history not separable / washout insufficient; proved via targeted-mutation on protected files"
+                                       },
+                             "notes":  "6472b28a7 replaced the old raw Codex quota plan fallback before the login-inventory plan."
+                         },
+                         {
+                             "id":  "CPAMP-24",
+                             "title":  "Complete Codex main-window inventory",
+                             "priority":  "P0",
+                             "contract":  "Only explicitly complete evidence for the same Codex binding retires missing main windows; stale/partial/failed reads cannot restore them and model scopes remain independent.",
+                             "surface":  [
+                                             "Accounts quota list and detail"
+                                         ],
+                             "files":  [
+                                           "apps/web/src/features/accounts/model/credentialQuotaListWindows.ts",
+                                           "apps/web/src/features/accounts/model/credentialQuotaWindowCache.ts",
+                                           "apps/web/src/features/accounts/AccountsPage.tsx"
+                                       ],
+                             "tests":  [
+                                           "apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e retires only main windows after an explicitly complete Codex inventory",
+                                           "apps/manager-server/internal/httpapi::TestCredentialQuotaPlanRefreshReadback"
+                                       ],
+                             "forbid":  [
+                                            "export function mergeCredentialQuotaListWindows\\(\\s*local:\\s*AccountQuotaDisplayWindow\\[\\],\\s*credential:\\s*AccountQuotaDisplayWindow\\[\\]\\s*,?\\s*\\)"
+                                        ],
+                             "guard":  {
+                                           "verified":  "2026-12-05",
+                                           "command":  "targeted-mutation on protected files ; apps/web/src/features/accounts/AccountsPage.test.tsx::AccountsPage replacement flows \u003e retires only main windows after an explicitly complete Codex inventory \u0026\u0026 apps/manager-server/internal/httpapi::TestCredentialQuotaPlanRefreshReadback",
+                                           "result":  "mutation -\u003e red; files restored on primary",
+                                           "proof_method":  "targeted-mutation",
+                                           "upstream_ref":  "origin/main",
+                                           "reason":  "history not separable / washout insufficient; proved via targeted-mutation on protected files"
+                                       },
+                             "notes":  "Accounts also runs the retained failed/partial/omitted variants. The two-argument exported implementation predates completeness-based retirement (5bdf98abd)."
+                         },
+                         {
+                             "id":  "CPAMP-25",
+                             "title":  "Selected Codex model readback",
+                             "priority":  "P1",
+                             "contract":  "Selected manual quota refresh (including confirmed re-login) can request model readback; if it is not updated, keep known models and expose that status. Automatic quota refresh does not add model queries.",
+                             "surface":  [
+                                             "Selected Accounts refresh",
+                                             "Credential model list"
+                                         ],
+                             "files":  [
+                                           "apps/manager-server/internal/service/fullrefresh/coordinator.go",
+                                           "apps/web/src/features/authFiles/hooks/useAuthFilesModels.ts",
+                                           "apps/web/src/features/accounts/AccountsPage.tsx"
+                                       ],
+                             "tests":  [
+                                           "apps/manager-server/internal/httpapi::TestSelectedCredentialQuotaModelQueryIntent",
+                                           "apps/web/src/features/authFiles/hooks/useAuthFilesModels.test.tsx::useAuthFilesModels \u003e keeps known models and marks provider refresh as not updated instead of showing an empty catalog"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Published models do not replace local aliases, priorities or exclusions; no live Core readback is claimed."
+                         },
+                         {
+                             "id":  "CPAMP-26",
+                             "title":  "Admin v8 plugin config proxy",
+                             "priority":  "P1",
+                             "contract":  "An authenticated Manager admin can forward supported GET, PUT and DELETE plugin-config calls to the configured Core on the collection or single-plugin path.",
+                             "surface":  [
+                                             "/v8/management/config/plugins/configs"
+                                         ],
+                             "files":  [
+                                           "apps/manager-server/internal/http/router/router.go",
+                                           "apps/manager-server/internal/http/controller/proxy/handler.go"
+                                       ],
+                             "tests":  [
+                                           "apps/manager-server/internal/httpapi::TestServerCompatV8PluginConfigProxy"
+                                       ],
+                             "forbid":  [
+
+                                        ],
+                             "guard":  {
+
+                                       },
+                             "notes":  "Tests use a loopback Core substitute, not a deployed instance."
+                         }
+                     ]
 }
