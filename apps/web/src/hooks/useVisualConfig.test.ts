@@ -11,6 +11,7 @@ import { setRuntimeControlsForTests } from '@/utils/quota/runtimeControls';
 import {
   getCodexIdentityConfuseCompatibility,
   getVisualConfigValidationErrors,
+  supportsMinRetryInterval,
   supportsProviderTransientRetries,
   supportsRequestRetryUnbounded,
   useVisualConfig,
@@ -419,10 +420,9 @@ describe('useVisualConfig', () => {
         forceModelPrefix: true,
         requestRetry: '4',
         maxRetryCredentials: '5',
-        maxRetryInterval: '6',
+        minRetryInterval: '6',
         disableCooling: true,
         saveCooldownStatus: true,
-        transientErrorCooldownSeconds: '7',
         disableClaudeCloakMode: true,
         disableImageGeneration: 'chat',
         gptImage2BaseModel: 'gpt-image-test',
@@ -1672,32 +1672,32 @@ describe('useVisualConfig', () => {
         pprofEnable: true,
         pprofAddr: '127.0.0.1:9316',
         saveCooldownStatus: true,
-        transientErrorCooldownSeconds: '-1',
         disableClaudeCloakMode: true,
         gptImage2BaseModel: 'gpt-5.4',
         videoResultAuthCacheTtl: '45m',
       })
     );
+    expect(harness.getCurrent().visualValues).not.toHaveProperty('transientErrorCooldownSeconds');
 
     act(() => {
       harness.getCurrent().setVisualValues({
         pprofEnable: false,
         pprofAddr: '127.0.0.1:8316',
         saveCooldownStatus: false,
-        transientErrorCooldownSeconds: '15',
         disableClaudeCloakMode: false,
         gptImage2BaseModel: 'gpt-5.4-mini',
         videoResultAuthCacheTtl: '3h',
       });
     });
 
-    const parsed = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as Record<
-      string,
-      unknown
-    >;
+    const written = harness.getCurrent().applyVisualChangesToYaml(yaml);
+    const parsed = parseYaml(written) as Record<string, unknown>;
     expect(parsed.pprof).toEqual({ enable: false, addr: '127.0.0.1:8316' });
     expect(parsed['save-cooldown-status']).toBe(false);
-    expect(parsed['transient-error-cooldown-seconds']).toBe(15);
+    expect(parsed['transient-error-cooldown-seconds']).toBe(-1);
+    expect(written.match(/transient-error-cooldown-seconds/g)).toEqual([
+      'transient-error-cooldown-seconds',
+    ]);
     expect(parsed['disable-claude-cloak-mode']).toBe(false);
     expect(parsed['gpt-image-2-base-model']).toBe('gpt-5.4-mini');
     expect(parsed['video-result-auth-cache-ttl']).toBe('3h');
@@ -2439,5 +2439,310 @@ describe('request retry rounds', () => {
     }
     expect(new Set(labels).size).toBe(labels.length);
     expect(new Set(errors).size).toBe(errors.length);
+  });
+});
+
+const supportedMinRetryInterval = { serverVersion: '8.0.77+1.11.0' };
+
+describe('minimum retry interval', () => {
+  it.each([
+    ['8.0.77+1.11.0', true],
+    ['v8.0.77+1.11.0', true],
+    ['8.0.77+1.11.1', true],
+    ['8.0.77+1.12.0', true],
+    ['8.0.78+1.0.0', true],
+    ['8.0.77+1.10.9', false],
+    ['8.0.77+1.10.0', false],
+    ['8.0.76+9.9.9', false],
+    ['8.0.77', false],
+    ['v8.0.11', false],
+    ['dev', false],
+    ['', false],
+    [null, false],
+  ] as const)('treats Core %s as min-retry-interval=%s', (serverVersion, expected) => {
+    expect(supportsMinRetryInterval(serverVersion)).toBe(expected);
+    const harness = mountUseVisualConfig({ serverVersion });
+    expect(harness.getCurrent().visualValues.minRetryIntervalSupported).toBe(expected);
+    harness.unmount();
+  });
+
+  it.each([
+    {
+      layout: 'legacy',
+      yaml: ['port: 8317', 'max-retry-interval: 6', ''].join('\n'),
+    },
+    {
+      layout: 'v8',
+      yaml: ['routing:', '  retry:', '    max-retry-interval: 6', ''].join('\n'),
+    },
+  ])('reads $layout max-retry-interval when min-retry-interval is absent and does not write', ({
+    yaml,
+  }) => {
+    const harness = mountUseVisualConfig(supportedMinRetryInterval);
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+    });
+
+    expect(harness.getCurrent().visualValues.minRetryInterval).toBe('6');
+    expect(harness.getCurrent().visualValues.minRetryIntervalSupported).toBe(true);
+    expect(harness.getCurrent().visualDirty).toBe(false);
+    expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+    harness.unmount();
+  });
+
+  it.each([
+    {
+      layout: 'legacy',
+      yaml: ['port: 8317', 'min-retry-interval: 4', 'max-retry-interval: 9', ''].join('\n'),
+    },
+    {
+      layout: 'v8',
+      yaml: [
+        'routing:',
+        '  retry:',
+        '    min-retry-interval: 4',
+        '    max-retry-interval: 9',
+        '',
+      ].join('\n'),
+    },
+  ])('prefers an explicit $layout min-retry-interval over max-retry-interval', ({ yaml }) => {
+    const harness = mountUseVisualConfig(supportedMinRetryInterval);
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+    });
+    expect(harness.getCurrent().visualValues.minRetryInterval).toBe('4');
+    expect(harness.getCurrent().visualDirty).toBe(false);
+    expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+    harness.unmount();
+  });
+
+  it('writes routing.retry.min-retry-interval and drops max-retry-interval', () => {
+    const harness = mountUseVisualConfig(supportedMinRetryInterval);
+    const yaml = [
+      'config-version: 8',
+      'routing:',
+      '  retry:',
+      '    max-retry-interval: 9',
+      '  cooldown:',
+      '    transient-error-cooldown-seconds: 60',
+      '',
+    ].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+      harness.getCurrent().setVisualValues({ minRetryInterval: '5' });
+    });
+
+    const written = harness.getCurrent().applyVisualChangesToYaml(yaml);
+    const updated = parseYaml(written) as {
+      routing?: { retry?: Record<string, unknown>; cooldown?: Record<string, unknown> };
+    };
+    expect(updated.routing?.retry?.['min-retry-interval']).toBe(5);
+    expect(updated.routing?.retry?.['max-retry-interval']).toBeUndefined();
+    expect(updated.routing?.cooldown?.['transient-error-cooldown-seconds']).toBe(60);
+    expect(written.match(/transient-error-cooldown-seconds/g)).toEqual([
+      'transient-error-cooldown-seconds',
+    ]);
+    expect(written).not.toContain('max-retry-interval');
+    expect(written).not.toContain('upstream-error-retry-limit');
+    harness.unmount();
+  });
+
+  it('writes the legacy flat min-retry-interval key and drops max-retry-interval', () => {
+    const harness = mountUseVisualConfig(supportedMinRetryInterval);
+    const yaml = ['port: 8317', 'max-retry-interval: 9', ''].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+      harness.getCurrent().setVisualValues({ minRetryInterval: '0' });
+    });
+
+    const written = harness.getCurrent().applyVisualChangesToYaml(yaml);
+    const updated = parseYaml(written) as Record<string, unknown>;
+    expect(updated['min-retry-interval']).toBe(0);
+    expect(updated['max-retry-interval']).toBeUndefined();
+    expect(updated.routing).toBeUndefined();
+    expect(written).not.toContain('transient-error-cooldown-seconds');
+    expect(written).not.toContain('upstream-error-retry-limit');
+    harness.unmount();
+  });
+
+  it('keeps max-retry-interval on a Core older than 8.0.77+1.11.0', () => {
+    const harness = mountUseVisualConfig({ serverVersion: '8.0.77+1.10.0' });
+    const yaml = [
+      'routing:',
+      '  retry:',
+      '    min-retry-interval: 4',
+      '    max-retry-interval: 9',
+      '',
+    ].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+    });
+    expect(harness.getCurrent().visualValues.minRetryIntervalSupported).toBe(false);
+    expect(harness.getCurrent().visualValues.minRetryInterval).toBe('9');
+
+    act(() => {
+      harness.getCurrent().setVisualValues({ minRetryInterval: '2' });
+    });
+    const updated = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as {
+      routing?: { retry?: Record<string, unknown> };
+    };
+    expect(updated.routing?.retry?.['max-retry-interval']).toBe(2);
+    expect(updated.routing?.retry?.['min-retry-interval']).toBe(4);
+    harness.unmount();
+  });
+
+  it('persists the four retry controls without writing transient cooldown', () => {
+    const harness = mountUseVisualConfig(supportedMinRetryInterval);
+    const yaml = [
+      'config-version: 8',
+      'routing:',
+      '  retry:',
+      '    max-retry-interval: 30',
+      '  cooldown:',
+      '    transient-error-cooldown-seconds: 60',
+      '',
+    ].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+      harness.getCurrent().setVisualValues({
+        requestRetry: '2',
+        providerTransientRetries: '4',
+        minRetryInterval: '5',
+        maxRetryCredentials: '3',
+      });
+    });
+
+    const written = harness.getCurrent().applyVisualChangesToYaml(yaml);
+    const updated = parseYaml(written) as {
+      routing?: { retry?: Record<string, unknown>; cooldown?: Record<string, unknown> };
+    };
+    expect(Object.keys(updated.routing?.retry ?? {})).toEqual([
+      'request-retry',
+      'provider-transient-retries',
+      'min-retry-interval',
+      'max-retry-credentials',
+    ]);
+    expect(updated.routing?.retry).toEqual({
+      'request-retry': 2,
+      'provider-transient-retries': 4,
+      'min-retry-interval': 5,
+      'max-retry-credentials': 3,
+    });
+    expect(updated.routing?.cooldown?.['transient-error-cooldown-seconds']).toBe(60);
+    expect(written.match(/transient-error-cooldown-seconds/g)).toEqual([
+      'transient-error-cooldown-seconds',
+    ]);
+    expect(written).not.toContain('max-retry-interval');
+    expect(written).not.toContain('upstream-error-retry-limit');
+    harness.unmount();
+  });
+
+  it('does not migrate max-retry-interval or rewrite cooldown when another field changes', () => {
+    const harness = mountUseVisualConfig(supportedMinRetryInterval);
+    const yaml = [
+      'routing:',
+      '  retry:',
+      '    max-retry-interval: 30',
+      '  cooldown:',
+      '    transient-error-cooldown-seconds: 60',
+      '',
+    ].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+      harness.getCurrent().setVisualValues({ port: '9090' });
+    });
+
+    const written = harness.getCurrent().applyVisualChangesToYaml(yaml);
+    const updated = parseYaml(written) as {
+      server?: { port?: number };
+      routing?: { retry?: Record<string, unknown>; cooldown?: Record<string, unknown> };
+    };
+    expect(updated.server?.port).toBe(9090);
+    expect(updated.routing?.retry?.['max-retry-interval']).toBe(30);
+    expect(updated.routing?.retry?.['min-retry-interval']).toBeUndefined();
+    expect(updated.routing?.cooldown?.['transient-error-cooldown-seconds']).toBe(60);
+    expect(written.match(/transient-error-cooldown-seconds/g)).toEqual([
+      'transient-error-cooldown-seconds',
+    ]);
+    harness.unmount();
+  });
+
+  it('removes both interval keys when the field is cleared', () => {
+    const harness = mountUseVisualConfig(supportedMinRetryInterval);
+    const yaml = [
+      'routing:',
+      '  retry:',
+      '    min-retry-interval: 4',
+      '    max-retry-interval: 9',
+      '',
+    ].join('\n');
+
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+      harness.getCurrent().setVisualValues({ minRetryInterval: '' });
+    });
+
+    const updated = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as {
+      routing?: { retry?: Record<string, unknown> };
+    };
+    expect(updated.routing?.retry?.['min-retry-interval']).toBeUndefined();
+    expect(updated.routing?.retry?.['max-retry-interval']).toBeUndefined();
+    harness.unmount();
+  });
+
+  it('renames the four network labels and drops transient cooldown copy', () => {
+    const expected = [
+      {
+        locale: zhCNLocale,
+        request_retry: '请求重试轮次',
+        provider_transient_retries: '同凭证重试次数',
+        min_retry_interval: '最小重试间隔 (秒)',
+        max_retry_credentials: '最大重试凭据数',
+      },
+      {
+        locale: zhTWLocale,
+        request_retry: '請求重試輪次',
+        provider_transient_retries: '同憑證重試次數',
+        min_retry_interval: '最小重試間隔（秒）',
+        max_retry_credentials: '最大重試憑證數',
+      },
+      {
+        locale: enLocale,
+        request_retry: 'Request Retry Rounds',
+        provider_transient_retries: 'Same-Credential Retry Count',
+        min_retry_interval: 'Minimum Retry Interval (seconds)',
+        max_retry_credentials: 'Max Retry Credentials',
+      },
+      {
+        locale: ruLocale,
+        request_retry: 'Раунды повтора запроса',
+        provider_transient_retries: 'Число повторов той же учётной записи',
+        min_retry_interval: 'Минимальный интервал повтора (сек)',
+        max_retry_credentials: 'Максимум учётных данных для повторов',
+      },
+    ];
+
+    for (const item of expected) {
+      const network = item.locale.config_management.visual.sections.network;
+      expect(network.request_retry).toBe(item.request_retry);
+      expect(network.provider_transient_retries).toBe(item.provider_transient_retries);
+      expect(network.min_retry_interval).toBe(item.min_retry_interval);
+      expect(network.max_retry_credentials).toBe(item.max_retry_credentials);
+      expect(network.max_retry_interval.trim()).not.toBe('');
+      expect(network).not.toHaveProperty('request_retry_hint');
+      expect(network).not.toHaveProperty('provider_transient_retries_hint');
+      expect(network).not.toHaveProperty('min_retry_interval_hint');
+      expect(network).not.toHaveProperty('max_retry_credentials_hint');
+      expect(network).not.toHaveProperty('max_retry_interval_hint');
+      expect(network).not.toHaveProperty('transient_error_cooldown_seconds');
+      expect(network).not.toHaveProperty('transient_error_cooldown_seconds_hint');
+      expect(network).not.toHaveProperty('upstream_error_retry_limit');
+      expect(network).not.toHaveProperty('upstream_error_retry_limit_hint');
+    }
   });
 });

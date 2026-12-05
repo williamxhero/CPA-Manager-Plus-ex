@@ -232,17 +232,13 @@ export function VisualConfigEditor({
     t,
     validationErrors?.redisUsageQueueRetentionSeconds
   );
-  const transientErrorCooldownError = getValidationMessage(
-    t,
-    validationErrors?.transientErrorCooldownSeconds
-  );
   const requestRetryError = getValidationMessage(t, validationErrors?.requestRetry);
   const providerTransientRetriesError = getValidationMessage(
     t,
     validationErrors?.providerTransientRetries
   );
+  const minRetryIntervalError = getValidationMessage(t, validationErrors?.minRetryInterval);
   const maxRetryCredentialsError = getValidationMessage(t, validationErrors?.maxRetryCredentials);
-  const maxRetryIntervalError = getValidationMessage(t, validationErrors?.maxRetryInterval);
   const quotaRefreshIntervalMinutesError = getValidationMessage(
     t,
     validationErrors?.quotaRefreshIntervalMinutes
@@ -341,9 +337,8 @@ export function VisualConfigEditor({
         errorCount: countErrors([
           'requestRetry',
           'providerTransientRetries',
+          'minRetryInterval',
           'maxRetryCredentials',
-          'maxRetryInterval',
-          'transientErrorCooldownSeconds',
           'authAutoRefreshWorkers',
         ]),
       },
@@ -1045,23 +1040,26 @@ export function VisualConfigEditor({
                   />
                 ) : null}
                 <Input
+                  label={t(
+                    values.minRetryIntervalSupported
+                      ? 'config_management.visual.sections.network.min_retry_interval'
+                      : 'config_management.visual.sections.network.max_retry_interval'
+                  )}
+                  type="number"
+                  placeholder="30"
+                  value={values.minRetryInterval}
+                  onChange={(e) => onChange({ minRetryInterval: e.target.value })}
+                  disabled={disabled}
+                  error={minRetryIntervalError}
+                />
+                <Input
                   label={t('config_management.visual.sections.network.max_retry_credentials')}
                   type="number"
                   placeholder="0"
                   value={values.maxRetryCredentials}
                   onChange={(e) => onChange({ maxRetryCredentials: e.target.value })}
                   disabled={disabled}
-                  hint={t('config_management.visual.sections.network.max_retry_credentials_hint')}
                   error={maxRetryCredentialsError}
-                />
-                <Input
-                  label={t('config_management.visual.sections.network.max_retry_interval')}
-                  type="number"
-                  placeholder="30"
-                  value={values.maxRetryInterval}
-                  onChange={(e) => onChange({ maxRetryInterval: e.target.value })}
-                  disabled={disabled}
-                  error={maxRetryIntervalError}
                 />
                 <Input
                   label={t('config_management.visual.sections.network.auth_auto_refresh_workers')}
@@ -1074,20 +1072,6 @@ export function VisualConfigEditor({
                     'config_management.visual.sections.network.auth_auto_refresh_workers_hint'
                   )}
                   error={authAutoRefreshWorkersError}
-                />
-                <Input
-                  label={t(
-                    'config_management.visual.sections.network.transient_error_cooldown_seconds'
-                  )}
-                  type="number"
-                  placeholder="0"
-                  value={values.transientErrorCooldownSeconds}
-                  onChange={(e) => onChange({ transientErrorCooldownSeconds: e.target.value })}
-                  disabled={disabled}
-                  hint={t(
-                    'config_management.visual.sections.network.transient_error_cooldown_seconds_hint'
-                  )}
-                  error={transientErrorCooldownError}
                 />
                 <FieldShell
                   label={t('config_management.visual.sections.network.disable_image_generation')}

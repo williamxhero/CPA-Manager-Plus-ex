@@ -224,8 +224,12 @@ export function getCodexIdentityConfuseCompatibility(
 // Core publishes provider-transient-retries from 8.0.77+1.10.0.
 // request-retry accepts -1 and defaults to -1 from 8.0.77+1.11.0.
 // Missing, unparseable, or older versions keep the previous non-negative request-retry field.
+// #151 had not moved Core past 8.0.77+1.11.0, so that same line publishes
+// min-retry-interval: write the new key, and read max-retry-interval only when
+// the new key is absent. Older builds keep the max-retry-interval field.
 const PROVIDER_TRANSIENT_RETRIES_MIN_VERSION = [8, 0, 77, 1, 10, 0] as const;
 const REQUEST_RETRY_UNBOUNDED_MIN_VERSION = [8, 0, 77, 1, 11, 0] as const;
+const MIN_RETRY_INTERVAL_MIN_VERSION = [8, 0, 77, 1, 11, 0] as const;
 const PROVIDER_TRANSIENT_RETRIES_DEFAULT = '6';
 const REQUEST_RETRY_UNBOUNDED_DEFAULT = '-1';
 const CPA_FORK_IDENTITY_VERSION_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)\+(\d+)\.(\d+)\.(\d+)$/i;
@@ -250,6 +254,10 @@ export function supportsProviderTransientRetries(serverVersion?: string | null):
 
 export function supportsRequestRetryUnbounded(serverVersion?: string | null): boolean {
   return supportsForkIdentity(serverVersion, REQUEST_RETRY_UNBOUNDED_MIN_VERSION);
+}
+
+export function supportsMinRetryInterval(serverVersion?: string | null): boolean {
+  return supportsForkIdentity(serverVersion, MIN_RETRY_INTERVAL_MIN_VERSION);
 }
 
 type YamlDocument = ReturnType<typeof parseDocument>;
@@ -279,14 +287,11 @@ const VISUAL_CONFIG_V8_PATH_MAPPINGS: VisualConfigPathMapping[] = [
     canonical: ['routing', 'retry', 'max-retry-credentials'],
   },
   { legacy: ['max-retry-interval'], canonical: ['routing', 'retry', 'max-retry-interval'] },
+  { legacy: ['min-retry-interval'], canonical: ['routing', 'retry', 'min-retry-interval'] },
   { legacy: ['disable-cooling'], canonical: ['routing', 'cooldown', 'disable-cooling'] },
   {
     legacy: ['save-cooldown-status'],
     canonical: ['routing', 'cooldown', 'save-cooldown-status'],
-  },
-  {
-    legacy: ['transient-error-cooldown-seconds'],
-    canonical: ['routing', 'cooldown', 'transient-error-cooldown-seconds'],
   },
   { legacy: ['proxy-url'], canonical: ['requests', 'proxy-url'] },
   { legacy: ['passthrough-headers'], canonical: ['requests', 'passthrough-headers'] },
@@ -693,12 +698,6 @@ function getNonNegativeIntegerError(value: string): 'non_negative_integer' | und
   return Number(trimmed) >= 0 ? undefined : 'non_negative_integer';
 }
 
-function getIntegerError(value: string): 'integer' | undefined {
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  return /^-?\d+$/.test(trimmed) ? undefined : 'integer';
-}
-
 function readRequestRetry(raw: unknown, unbounded: boolean): string {
   if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
   if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
@@ -738,6 +737,20 @@ function readProviderTransientRetries(raw: unknown): string {
   if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
   if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
   return PROVIDER_TRANSIENT_RETRIES_DEFAULT;
+}
+
+function readConfiguredNumber(raw: unknown): string | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
+  if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
+  return undefined;
+}
+
+function readMinRetryInterval(minRaw: unknown, maxRaw: unknown, supported: boolean): string {
+  if (supported) {
+    const min = readConfiguredNumber(minRaw);
+    if (min !== undefined) return min;
+  }
+  return readConfiguredNumber(maxRaw) ?? '';
 }
 
 function getNonNegativeNumberError(value: string): 'non_negative_number' | undefined {
@@ -794,13 +807,12 @@ export function getVisualConfigValidationErrors(
     redisUsageQueueRetentionSeconds: getRedisUsageQueueRetentionError(
       values.redisUsageQueueRetentionSeconds
     ),
-    transientErrorCooldownSeconds: getIntegerError(values.transientErrorCooldownSeconds),
     requestRetry: getRequestRetryError(values.requestRetry, values.requestRetryUnboundedSupported),
     providerTransientRetries: values.providerTransientRetriesSupported
       ? getProviderTransientRetriesError(values.providerTransientRetries)
       : undefined,
+    minRetryInterval: getNonNegativeIntegerError(values.minRetryInterval),
     maxRetryCredentials: getNonNegativeIntegerError(values.maxRetryCredentials),
-    maxRetryInterval: getNonNegativeIntegerError(values.maxRetryInterval),
     quotaRefreshIntervalMinutes: getNonNegativeNumberError(values.quotaRefreshIntervalMinutes),
     streamBootstrapTimeout: getDurationError(values.streamBootstrapTimeout),
     authAutoRefreshWorkers: getNonNegativeIntegerError(values.authAutoRefreshWorkers),
@@ -908,7 +920,6 @@ function getNextDirtyFields(
       'passthroughHeaders',
       'disableCooling',
       'saveCooldownStatus',
-      'transientErrorCooldownSeconds',
       'providerTransientRetries',
       'disableClaudeCloakMode',
       'disableImageGeneration',
@@ -1033,10 +1044,10 @@ function getNextDirtyFields(
       nextValues.maxRetryCredentials === baselineValues.maxRetryCredentials
     );
   }
-  if (Object.prototype.hasOwnProperty.call(patch, 'maxRetryInterval')) {
+  if (Object.prototype.hasOwnProperty.call(patch, 'minRetryInterval')) {
     updateDirty(
-      'maxRetryInterval',
-      nextValues.maxRetryInterval === baselineValues.maxRetryInterval
+      'minRetryInterval',
+      nextValues.minRetryInterval === baselineValues.minRetryInterval
     );
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'quotaRefreshIntervalMinutes')) {
@@ -1250,6 +1261,9 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
   const requestRetryUnboundedSupported = supportsRequestRetryUnbounded(runtime.serverVersion);
   const requestRetryUnboundedRef = useRef(requestRetryUnboundedSupported);
   requestRetryUnboundedRef.current = requestRetryUnboundedSupported;
+  const minRetryIntervalSupported = supportsMinRetryInterval(runtime.serverVersion);
+  const minRetryIntervalSupportedRef = useRef(minRetryIntervalSupported);
+  minRetryIntervalSupportedRef.current = minRetryIntervalSupported;
   useEffect(() => {
     if (!requestRetryUnboundedSupported) return;
     dispatch({ type: 'apply_request_retry_default' });
@@ -1263,11 +1277,13 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
       codexIdentityConfuseSupported,
       providerTransientRetriesSupported,
       requestRetryUnboundedSupported,
+      minRetryIntervalSupported,
     }),
     [
       codexIdentityConfuseSupported,
       providerTransientRetriesSupported,
       requestRetryUnboundedSupported,
+      minRetryIntervalSupported,
       storedVisualValues,
     ]
   );
@@ -1389,14 +1405,16 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
           readCompat(['provider-transient-retries'])
         ),
         providerTransientRetriesSupported: false,
+        minRetryInterval: readMinRetryInterval(
+          readCompat(['min-retry-interval']),
+          readCompat(['max-retry-interval']),
+          minRetryIntervalSupportedRef.current
+        ),
+        minRetryIntervalSupported: false,
         maxRetryCredentials: String(readCompat(['max-retry-credentials']) ?? ''),
-        maxRetryInterval: String(readCompat(['max-retry-interval']) ?? ''),
         quotaRefreshIntervalMinutes: String(readRuntimeControls().quotaRefreshIntervalMs / 60_000),
         disableCooling: Boolean(readCompat(['disable-cooling'])),
         saveCooldownStatus: Boolean(readCompat(['save-cooldown-status'])),
-        transientErrorCooldownSeconds: String(
-          readCompat(['transient-error-cooldown-seconds']) ?? ''
-        ),
         disableClaudeCloakMode: Boolean(readCompat(['disable-claude-cloak-mode'])),
         disableImageGeneration: parseDisableImageGenerationMode(
           readCompat(['disable-image-generation'])
@@ -1902,21 +1920,23 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
         if (isDirty('providerTransientRetries') && values.providerTransientRetriesSupported) {
           setCompatInt(['provider-transient-retries'], values.providerTransientRetries);
         }
+        if (isDirty('minRetryInterval')) {
+          if (values.minRetryIntervalSupported) {
+            setCompatInt(['min-retry-interval'], values.minRetryInterval);
+            const trimmed = values.minRetryInterval.trim();
+            if (trimmed === '' || /^-?\d+$/.test(trimmed)) {
+              deleteCompat(['max-retry-interval']);
+            }
+          } else {
+            setCompatInt(['max-retry-interval'], values.minRetryInterval);
+          }
+        }
         if (isDirty('maxRetryCredentials')) {
           setCompatInt(['max-retry-credentials'], values.maxRetryCredentials);
-        }
-        if (isDirty('maxRetryInterval')) {
-          setCompatInt(['max-retry-interval'], values.maxRetryInterval);
         }
         if (isDirty('disableCooling')) setCompatBoolean(['disable-cooling'], values.disableCooling);
         if (isDirty('saveCooldownStatus')) {
           setCompatBoolean(['save-cooldown-status'], values.saveCooldownStatus);
-        }
-        if (isDirty('transientErrorCooldownSeconds')) {
-          setCompatInt(
-            ['transient-error-cooldown-seconds'],
-            values.transientErrorCooldownSeconds
-          );
         }
         if (isDirty('disableClaudeCloakMode')) {
           setCompatBoolean(['disable-claude-cloak-mode'], values.disableClaudeCloakMode);

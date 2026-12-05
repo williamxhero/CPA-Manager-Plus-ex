@@ -13,11 +13,10 @@ export type VisualConfigFieldPath =
   | 'errorLogsMaxFiles'
   | 'logsMaxTotalSizeMb'
   | 'redisUsageQueueRetentionSeconds'
-  | 'transientErrorCooldownSeconds'
   | 'requestRetry'
   | 'providerTransientRetries'
+  | 'minRetryInterval'
   | 'maxRetryCredentials'
-  | 'maxRetryInterval'
   | 'quotaRefreshIntervalMinutes'
   | 'streamBootstrapTimeout'
   | 'authAutoRefreshWorkers'
@@ -132,13 +131,13 @@ export type VisualConfigValues = {
   requestRetryUnboundedSupported: boolean;
   providerTransientRetries: string;
   providerTransientRetriesSupported: boolean;
+  minRetryInterval: string;
+  minRetryIntervalSupported: boolean;
   maxRetryCredentials: string;
-  maxRetryInterval: string;
   quotaRefreshIntervalMinutes: string;
   streamBootstrapTimeout: string;
   disableCooling: boolean;
   saveCooldownStatus: boolean;
-  transientErrorCooldownSeconds: string;
   disableClaudeCloakMode: boolean;
   disableImageGeneration: DisableImageGenerationMode;
   gptImage2BaseModel: string;
@@ -215,13 +214,13 @@ export const DEFAULT_VISUAL_VALUES: VisualConfigValues = {
   requestRetryUnboundedSupported: false,
   providerTransientRetries: '6',
   providerTransientRetriesSupported: false,
+  minRetryInterval: '',
+  minRetryIntervalSupported: false,
   maxRetryCredentials: '',
-  maxRetryInterval: '',
   quotaRefreshIntervalMinutes: '30',
   streamBootstrapTimeout: '0',
   disableCooling: false,
   saveCooldownStatus: false,
-  transientErrorCooldownSeconds: '',
   disableClaudeCloakMode: false,
   disableImageGeneration: 'false',
   gptImage2BaseModel: '',

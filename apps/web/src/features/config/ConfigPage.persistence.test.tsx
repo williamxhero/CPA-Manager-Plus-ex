@@ -117,6 +117,23 @@ vi.mock('@/components/config/VisualConfigEditor', () => ({
         />
         <button
           type="button"
+          data-test="change-retry-controls"
+          onClick={() =>
+            onChange({
+              requestRetry: '2',
+              providerTransientRetries: '4',
+              minRetryInterval: '5',
+              maxRetryCredentials: '3',
+            })
+          }
+        />
+        <button
+          type="button"
+          data-test="change-min-retry-interval"
+          onClick={() => onChange({ minRetryInterval: '5' })}
+        />
+        <button
+          type="button"
           data-test="enable-commercial"
           onClick={() => onChange({ commercialMode: true })}
         />
@@ -711,6 +728,80 @@ describe('ConfigPage CPA v8 visual persistence', () => {
       'info'
     );
     expect(serverYaml).not.toContain('provider-transient-retries');
+  });
+
+  it('persists the retry controls through min-retry-interval and leaves transient cooldown', async () => {
+    mocks.useRealVisualConfig = true;
+    mocks.serverVersion = '8.0.77+1.11.0';
+    let serverYaml = [
+      'config-version: 8',
+      'routing:',
+      '  retry:',
+      '    max-retry-interval: 30',
+      '  cooldown:',
+      '    transient-error-cooldown-seconds: 60',
+      '',
+    ].join('\n');
+    mocks.fetchConfigYaml.mockImplementation(async () => serverYaml);
+    mocks.saveConfigYaml.mockImplementation(async (yaml: string) => {
+      serverYaml = yaml;
+    });
+
+    await mountPage();
+    await click('change-retry-controls');
+    await clickSave();
+    await click('confirm-save');
+
+    const parsed = parseYaml(serverYaml, { merge: true }) as {
+      routing?: { retry?: Record<string, unknown>; cooldown?: Record<string, unknown> };
+    };
+    expect(Object.keys(parsed.routing?.retry ?? {})).toEqual([
+      'request-retry',
+      'provider-transient-retries',
+      'min-retry-interval',
+      'max-retry-credentials',
+    ]);
+    expect(parsed.routing?.retry).toEqual({
+      'request-retry': 2,
+      'provider-transient-retries': 4,
+      'min-retry-interval': 5,
+      'max-retry-credentials': 3,
+    });
+    expect(parsed.routing?.cooldown?.['transient-error-cooldown-seconds']).toBe(60);
+    expect(serverYaml.match(/transient-error-cooldown-seconds/g)).toEqual([
+      'transient-error-cooldown-seconds',
+    ]);
+    expect(serverYaml).not.toContain('max-retry-interval');
+    expect(serverYaml).not.toContain('upstream-error-retry-limit');
+  });
+
+  it('writes max-retry-interval when Core is older than the min-interval gate', async () => {
+    mocks.useRealVisualConfig = true;
+    mocks.serverVersion = '8.0.77+1.10.0';
+    let serverYaml = [
+      'config-version: 8',
+      'routing:',
+      '  retry:',
+      '    max-retry-interval: 30',
+      '',
+    ].join('\n');
+    mocks.fetchConfigYaml.mockImplementation(async () => serverYaml);
+    mocks.saveConfigYaml.mockImplementation(async (yaml: string) => {
+      serverYaml = yaml;
+    });
+
+    await mountPage();
+    await click('change-min-retry-interval');
+    await clickSave();
+    await click('confirm-save');
+
+    const parsed = parseYaml(serverYaml, { merge: true }) as {
+      routing?: { retry?: Record<string, unknown> };
+    };
+    expect(parsed.routing?.retry?.['max-retry-interval']).toBe(5);
+    expect(parsed.routing?.retry?.['min-retry-interval']).toBeUndefined();
+    expect(serverYaml).not.toContain('transient-error-cooldown-seconds');
+    expect(serverYaml).not.toContain('min-retry-interval');
   });
 
   it('disables save when same-provider retries are outside 0 to 20', async () => {
