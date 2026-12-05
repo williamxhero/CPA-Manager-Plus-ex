@@ -1,3 +1,5 @@
+// fork-requirement: CPAMP-12
+
 package httpapi
 
 import (

@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-03 */
+
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -395,21 +397,6 @@ describe('CPAMP EX fork branding', () => {
       expect(() => assertProviderIconUnchanged(name, changed)).toThrow();
     }
   );
-
-  it('uses the badged sidebar symbol without adding a second visual EX', () => {
-    const layout = read(
-      path.resolve(repoRoot, 'apps/web/src/components/layout/MainLayout.tsx')
-    ).toString('utf8');
-    expect(layout).toContain('src={CPAMP_SYMBOL_COLOR_PNG_URL}');
-    expect(layout).not.toContain('className="sidebar-brand-ex"');
-    // CPAMP-03: the fork marks itself through the badged symbol asset only. Assert
-    // the intent (no EX baked into a JSX string literal, no second visual EX) rather
-    // than a variable name or a value that a refactor can hoist away.
-    expect(layout).not.toMatch(/alt=\{[^}]*'CPA Manager Plus EX'/);
-
-    const scss = read(path.resolve(repoRoot, 'apps/web/src/styles/layout.scss')).toString('utf8');
-    expect(scss).not.toMatch(/\.sidebar-brand-ex\s*\{/);
-  });
 
   it('keeps the baked EX chip large enough relative to icon-like assets', () => {
     // v1 used 0.26 * shorter side; the final acceptance round required a bigger,

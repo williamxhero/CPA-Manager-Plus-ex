@@ -1,3 +1,5 @@
+// fork-requirement: CPAMP-11
+
 package fullrefresh_test
 
 import (

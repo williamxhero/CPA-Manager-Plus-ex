@@ -61,4 +61,4 @@ Copyright 2026 Seakee. Original license and attribution are retained in [LICENSE
 
 > 完成 issue 归档更新时间：2026-11-09 08:34:40 SGT（UTC+08:00）。已列入上述条目的 issue 后续不再重复归档。
 
-Repository tests that exercise the Bash installer require POSIX file permissions and process behavior. On Windows, `npm run test:repo` runs the complete suite in local WSL. Install Node.js and Linux native npm dependencies in that WSL environment first; `CPAMP_TEST_WSL_DISTRO` optionally selects the local distribution.
+`npm run test:repo` uses the current platform’s Node.js and local `npm ci` dependencies; it does not launch WSL or Bash on Windows. The Bash installer’s own integration suite asserts POSIX file permissions, symlinks and process ownership. It remains part of `test:repo` on POSIX and is required by Linux CI. To run that suite alone, use `npm run test:repo:installer` on Linux/macOS. Windows reports this platform exclusion explicitly. Native control-script tests continue to run separately in the existing CI matrix.

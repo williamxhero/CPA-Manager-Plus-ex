@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-07 */
+
 // Real local Git + the canonical Python verifier; only the compiler is synthetic.
 // Fixture commits/receipts are generated from matching files, never product provenance.
 import { execFileSync } from 'node:child_process';

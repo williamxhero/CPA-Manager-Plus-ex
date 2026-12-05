@@ -1,7 +1,13 @@
+/* fork-requirement: CPAMP-03 */
+/* fork-requirement: CPAMP-17 */
+
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from 'react-test-renderer';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@/i18n';
+import badgedSymbol from '@/assets/brand/cpamp-symbol-color.png';
+import lightWordmark from '@/assets/brand/cpamp-wordmark-color.png';
+import darkWordmark from '@/assets/brand/cpamp-wordmark-on-dark.png';
 import { useAuthStore, useConfigStore, useNotificationStore } from '@/stores';
 import { setDemoMode } from '@/features/demo/demoMode';
 import { DemoRouteAdapter } from '@/features/demo/DemoRouteAdapter';
@@ -136,6 +142,21 @@ const click = async (node: ReactTestInstance) => {
   await act(async () => node.props.onClick(clickEvent()));
 };
 
+describe('Panel branding', () => {
+  it('renders one badged symbol and no separate EX in the header brand', async () => {
+    await renderNavigation('/demo/dashboard', '/demo');
+    const brand = renderer!.root.findByProps({ title: 'CPA Manager Plus' });
+    const [symbol, ...wordmarks] = brand.findAllByType('img');
+    // The repository asset tests independently verify the badge and pure wordmarks.
+    expect(symbol.props).toMatchObject({ src: badgedSymbol, alt: 'CPA Manager Plus' });
+    expect(wordmarks.map(({ props }) => ({ src: props.src, alt: props.alt }))).toEqual([
+      { src: lightWordmark, alt: '' },
+      { src: darkWordmark, alt: '' },
+    ]);
+    expect(nodeText(brand)).not.toMatch(/\bEX\b/i);
+  });
+});
+
 describe('Dashboard navigation', () => {
   it('keeps keyboard focus with the selected tab when returning through demo history', async () => {
     const router = await renderNavigation('/demo/system?source=bookmark', '/demo');
@@ -244,6 +265,30 @@ describe('Access navigation', () => {
     expect(router.state.location.search).toContain('search=account-probe');
     await act(async () => router.navigate(-1));
     expect(nodeText(selected())).toBe('OAuth 登录');
+  });
+
+  it('redirects the legacy inspection bookmark and drops its search on connection change', async () => {
+    useAuthStore.setState({ managementKey: 'first-fixture', isAuthenticated: true });
+    const router = await renderNavigation('/codex-inspection/server?search=account-probe');
+    expect(router.state.location.pathname).toBe('/accounts');
+    const search = new URLSearchParams(router.state.location.search);
+    expect(search.get('view')).toBe('health');
+    expect(search.get('healthMode')).toBe('server');
+    expect(search.get('search')).toBe('account-probe');
+
+    const tabs = () =>
+      renderer!.root
+        .findByProps({ role: 'tablist', 'aria-label': '额度接入管理视图' })
+        .findAll((node) => typeof node.type === 'string' && node.props.role === 'tab');
+    expect(nodeText(tabs().find((tab) => tab.props['aria-selected'])!)).toBe('健康巡检');
+    await click(tabs().find((tab) => nodeText(tab) === 'OAuth 登录')!);
+    expect(router.state.location.pathname).toBe('/oauth');
+    await act(async () => {
+      useAuthStore.setState({ managementKey: 'replacement-fixture' });
+    });
+    await click(tabs().find((tab) => nodeText(tab) === '凭证列表')!);
+    expect(router.state.location.pathname).toBe('/accounts');
+    expect(new URLSearchParams(router.state.location.search).has('search')).toBe(false);
   });
 });
 

@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-06 */
+
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';

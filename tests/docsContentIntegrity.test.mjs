@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-22 */
+
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

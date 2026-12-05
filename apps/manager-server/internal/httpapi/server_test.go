@@ -660,6 +660,7 @@ func TestAPIKeyAliasesSaveLoadAndDelete(t *testing.T) {
 	}
 }
 
+// fork-requirement: CPAMP-19
 func TestProviderKeyAliasesSaveLoadAndDelete(t *testing.T) {
 	handler := newTestHandler(t, "http://example.test", true)
 	const hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -705,6 +706,12 @@ func TestProviderKeyAliasesSaveLoadAndDelete(t *testing.T) {
 		t.Fatalf("duplicate status = %d, body = %s", rr.Code, rr.Body.String())
 	}
 
+	// A different provider can use the same credential hash and alias. Removing
+	// the Codex alias must not remove that provider's entry or persist the rejected alias.
+	const path = "/v0/management/provider-key-aliases"
+	testutil.RequireStatus(t, testutil.Request(t, handler, http.MethodPut, path,
+		`{"provider":"openai","apiKeyHash":"`+hash+`","alias":"WWP1"}`, testutil.AdminKey), http.StatusOK)
+
 	req = httptest.NewRequest(
 		http.MethodDelete,
 		"/v0/management/provider-key-aliases/codex/"+hash,
@@ -721,8 +728,18 @@ func TestProviderKeyAliasesSaveLoadAndDelete(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
 	rr = httptest.NewRecorder()
 	handler.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK || strings.Contains(rr.Body.String(), `"alias":"WWP1"`) {
-		t.Fatalf("after delete status = %d, body = %s", rr.Code, rr.Body.String())
+	testutil.RequireStatus(t, rr, http.StatusOK)
+	var afterDelete struct {
+		Items []struct {
+			Provider   string `json:"provider"`
+			APIKeyHash string `json:"apiKeyHash"`
+			Alias      string `json:"alias"`
+		} `json:"items"`
+	}
+	testutil.DecodeJSON(t, rr, &afterDelete)
+	if len(afterDelete.Items) != 1 || afterDelete.Items[0].Provider != "openai" ||
+		afterDelete.Items[0].APIKeyHash != hash || afterDelete.Items[0].Alias != "WWP1" {
+		t.Fatalf("expected only the OpenAI alias after deleting the Codex alias; got %+v", afterDelete.Items)
 	}
 }
 

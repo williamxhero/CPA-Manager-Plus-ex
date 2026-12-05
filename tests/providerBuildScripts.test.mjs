@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-07 */
+
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

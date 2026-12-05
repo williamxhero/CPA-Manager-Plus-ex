@@ -1,6 +1,6 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([string]$OutputDir)
+param([string]$OutputDir, [switch]$RollbackCaseOnly)
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $entry = Join-Path $repo 'ops\windows\deploy-cpamp.ps1'
@@ -103,12 +103,15 @@ function Start-Service {
     $info.FileName = $exe
     $info.WorkingDirectory = $app
     $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardInput = $true
     $info.EnvironmentVariables.Clear()
     $info.EnvironmentVariables['SystemRoot'] = $env:SystemRoot
     $info.EnvironmentVariables['HTTP_ADDR'] = '127.0.0.1:' + $script:fakePort
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $script:fakeProcess = [Diagnostics.Process]::Start($info)
+    $script:fakeProcess.StandardInput.Close()
     $script:fakeProcess.BeginOutputReadLine()
     $script:fakeProcess.BeginErrorReadLine()
     $script:fakeStatus = 'Running'
@@ -128,7 +131,26 @@ function Invoke-Case([string]$Case, [hashtable]$Extra = @{}) {
     return [pscustomobject]@{ Code = $code; Result = $json; Path = $options.ResultPath }
 }
 
+function Test-AutomaticRollback {
+    # Passes rehearsal but exits immediately in the disposable app directory.
+    Copy-Item -LiteralPath $compiled.broken -Destination (Join-Path $artifact 'cpa-manager-plus.exe') -Force
+    $failure = Invoke-Case 'rolled-back'
+    Assert-True ($failure.Code -eq 1 -and $failure.Result.status -eq 'rolled_back') 'post-rehearsal deploy failure auto-rolls back'
+    $backupHash = (Get-FileHash -LiteralPath $failure.Result.backup.exeBackup).Hash
+    $restoredHash = (Get-FileHash -LiteralPath $exe).Hash
+    Assert-True ($backupHash -eq $restoredHash) 'restored executable SHA256 equals actual backup SHA256'
+    Assert-True ([IO.File]::ReadAllText($panel) -eq 'old-panel') 'automatic panel restore'
+    Assert-True (@($failure.Result.health | Where-Object { $_.phase -eq 'rollback' -and $_.httpStatus -eq 200 -and $_.expectedMarkerFound }).Count -gt 0) 'rollback health verified'
+    [IO.File]::WriteAllLines((Join-Path $logs 'hash-proof.txt'), @("backup=$backupHash", "restored=$restoredHash"))
+    return $failure
+}
+
 try {
+    if ($RollbackCaseOnly) {
+        Start-Service $script:fakeName
+        Test-AutomaticRollback
+        return
+    }
     # Test a dummy sentinel, not real credentials, in the caller's environment.
     $env:CPAMP_DEPLOY_TEST_SENTINEL = 'not-a-real-credential'
     # Actual standalone -File invocation: DryRun explicitly permits offline fixtures without SCM.
@@ -161,16 +183,8 @@ try {
     Assert-True ((Get-FileHash -LiteralPath $exe).Hash -eq (Get-FileHash -LiteralPath $compiled.old).Hash) 'old executable restored'
     Assert-True ([IO.File]::ReadAllText($panel) -eq 'old-panel') 'old panel restored'
 
-    # A fault-injected executable passes isolation but exits immediately in the app directory.
-    Copy-Item -LiteralPath $compiled.broken -Destination (Join-Path $artifact 'cpa-manager-plus.exe') -Force
-    $failure = Invoke-Case 'rolled-back'
-    Assert-True ($failure.Code -eq 1 -and $failure.Result.status -eq 'rolled_back') 'post-rehearsal deploy failure auto-rolls back'
-    $backupHash = (Get-FileHash -LiteralPath $failure.Result.backup.exeBackup).Hash
-    $restoredHash = (Get-FileHash -LiteralPath $exe).Hash
-    Assert-True ($backupHash -eq $restoredHash) 'restored executable SHA256 equals actual backup SHA256'
-    Assert-True ([IO.File]::ReadAllText($panel) -eq 'old-panel') 'automatic panel restore'
-    Assert-True (@($failure.Result.health | Where-Object { $_.phase -eq 'rollback' -and $_.httpStatus -eq 200 -and $_.expectedMarkerFound }).Count -gt 0) 'rollback health verified'
-    [IO.File]::WriteAllText((Join-Path $logs 'hash-proof.txt'), "backup=$backupHash`r`nrestored=$restoredHash`r`nsiteDryRunAllHashesUnchanged=true")
+    $null = Test-AutomaticRollback
+    [IO.File]::AppendAllText((Join-Path $logs 'hash-proof.txt'), 'siteDryRunAllHashesUnchanged=true')
 
     $script:failRestoreStart = $true
     $failedRestore = Invoke-Case 'rollback-failed'
@@ -289,7 +303,7 @@ try {
     }
     Write-Host ('PASS: all isolated assertions. Evidence: ' + $logs)
 } finally {
-    $env:CPAMP_DEPLOY_TEST_SENTINEL = $null
+    if (-not $RollbackCaseOnly) { $env:CPAMP_DEPLOY_TEST_SENTINEL = $null }
     if ($script:logLock) { $script:logLock.Dispose() }
     Stop-Service $script:fakeName
 }

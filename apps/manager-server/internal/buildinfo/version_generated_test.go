@@ -1,14 +1,26 @@
 package buildinfo
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// The fork ships {source}+{ex}. Forgetting to re-run
-// ops/update-ex-versions.ps1 after a source merge must fail here instead of
-// leaking a stale or hand-edited identity.
+// fork-requirement: CPAMP-01
+func TestCompiledVersionMatchesFile(t *testing.T) {
+	// Go runs package tests from apps/manager-server/internal/buildinfo.
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "VERSION"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.TrimSpace(string(raw)); Version != want {
+		t.Fatalf("compiled version = %q, VERSION = %q; run the Hub version tool", Version, want)
+	}
+}
+
+// The fork ships {source}+{ex}.
 func TestGeneratedVersionShape(t *testing.T) {
 	parts := strings.Split(generatedVersion, "+")
 	if len(parts) != 2 {

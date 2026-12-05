@@ -198,6 +198,7 @@ func TestCredentialGateActualNativeEligibilityCannotReplaceFreshONPrerequisite(t
 	}
 }
 
+// fork-requirement: CPAMP-12
 func TestCredentialGateActualOwnResumePreservesOtherOwnerAndHistoricalOff(t *testing.T) {
 	base := policyProductionGateCore(t, true)
 	upstreamURL, _ := url.Parse(base)

@@ -1,12 +1,20 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { oauthApi } from '@/services/api/oauth';
+import axios from 'axios';
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-vi.mock('@/features/demo/demoMode', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/features/demo/demoMode')>()),
-  isDemoMode: () => false,
-}));
+let oauthApi: typeof import('./oauth').oauthApi;
+
+beforeAll(async () => {
+  // Use browser-compatible Blob responses over actual loopback HTTP, without a browser.
+  const originalAdapter = axios.defaults.adapter;
+  try {
+    axios.defaults.adapter = 'fetch';
+    ({ oauthApi } = await import('./oauth'));
+  } finally {
+    axios.defaults.adapter = originalAdapter;
+  }
+});
 
 let server: Server;
 let scope: { apiBase: string; managementKey: string };
@@ -17,18 +25,17 @@ let requests: Array<{
   method?: string;
   authorization?: string;
   contentType?: string;
+  createOnly?: string;
   body: string;
 }>;
 
 let storedAuthFile: { name: string; text: string } | null = null;
-let publishStatus = 200;
 
 beforeEach(async () => {
   requests = [];
   response = { ok: true, id: 'fixture-credential-id', label: 'Work' };
   responseStatus = 200;
   storedAuthFile = null;
-  publishStatus = 200;
   server = createServer((request, reply) => {
     let body = '';
     request.setEncoding('utf8');
@@ -41,7 +48,7 @@ beforeEach(async () => {
         method: request.method,
         authorization: request.headers.authorization,
         contentType: request.headers['content-type'],
-        headers: request.headers as Record<string, string | undefined>,
+        createOnly: request.headers['x-cpamp-auth-file-create-only']?.toString(),
         body,
       });
       const url = request.url ?? '';
@@ -57,8 +64,7 @@ beforeEach(async () => {
         reply.end(JSON.stringify(response));
         return;
       }
-      // After the plugin route POST the publish flow drives the core file APIs:
-      // occupancy read, runtime locator read, plugin-aware PATCH.
+      // Plan providers publish through the Core file APIs rather than a plugin POST.
       if (path === '/auth-files/download') {
         const name = new URL(url, 'http://fixture').searchParams.get('name') ?? '';
         if (storedAuthFile && storedAuthFile.name === name)
@@ -95,7 +101,6 @@ beforeEach(async () => {
         return send(200, { status: 'ok' });
       }
       if (path === '/auth-files/fields' && method === 'PATCH') {
-        if (publishStatus !== 200) return send(publishStatus, { error: 'auth file identity mismatch' });
         if (storedAuthFile) {
           // `name` is the selector, not a stored field.
           const fields = JSON.parse(body) as Record<string, unknown>;
@@ -132,8 +137,6 @@ describe('plugin credential management HTTP contract', () => {
     'routes %s credentials through the plugin-aware core file APIs, never the plugin route',
     async (pluginId) => {
       const provider = pluginId === 'cpa-credential-qwen' ? 'qwen' : 'opencode-go';
-      // A node HTTP fixture cannot serve the Blob download the publish flow needs, so the
-      // call rejects here; this test pins the routing decision, not the completion.
       await expect(
         oauthApi.submitPluginCredential(
           pluginId,
@@ -141,7 +144,7 @@ describe('plugin credential management HTTP contract', () => {
           { base_url: 'https://api.example/v1', api_key: 'fixture-secret', name: 'Work' },
           scope
         )
-      ).rejects.toThrow();
+      ).resolves.toMatchObject({ ok: true, label: 'Work' });
       const sequence = requests.map((entry) => `${entry.method} ${(entry.url ?? '').split('?')[0]}`);
       expect(sequence[0]).toBe('GET /v0/management/auth-files');
       expect(sequence).toContain('POST /v0/management/auth-files');
@@ -150,6 +153,8 @@ describe('plugin credential management HTTP contract', () => {
         (entry) => entry.method === 'POST' && (entry.url ?? '').startsWith('/v0/management/auth-files?')
       );
       expect(create?.authorization).toBe('Bearer fixture-manager-key');
+      expect(create?.contentType).toContain('application/json');
+      expect(create?.createOnly).toBe('true');
       expect(JSON.parse(create?.body ?? '{}')).toMatchObject({
         type: provider,
         api_key: 'fixture-secret',
@@ -168,10 +173,14 @@ describe('plugin credential management HTTP contract', () => {
       },
     };
     expect(await oauthApi.startAuth('qwen', scope)).toEqual(response);
-    expect(requests[0].url).toBe('/v0/management/qwen-auth-url');
+    expect(requests[0]).toMatchObject({
+      method: 'GET',
+      url: '/v0/management/qwen-auth-url',
+      authorization: 'Bearer fixture-manager-key',
+    });
   });
 
-  it('surfaces HTTP plugin error text unchanged', async () => {
+  it('surfaces a real HTTP error from the credential route unchanged', async () => {
     responseStatus = 422;
     response = { error: 'plugin says: invalid base url' };
     await expect(
@@ -181,7 +190,7 @@ describe('plugin credential management HTTP contract', () => {
         { api_key: 'fixture-secret' },
         scope
       )
-    ).rejects.toThrow('plugin says: invalid base url');
+    ).rejects.toMatchObject({ message: 'plugin says: invalid base url', status: 422 });
   });
 
   it('rejects external, cross-plugin, traversal, and query destinations before sending any credentials', async () => {

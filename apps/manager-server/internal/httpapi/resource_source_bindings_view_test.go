@@ -233,6 +233,7 @@ type sourceViewContractCase struct {
 	snapshot string
 	onView   func(*store.Store)
 	query    http.HandlerFunc
+	gates    http.HandlerFunc
 }
 
 func sourceViewContractServer(t *testing.T, options sourceViewContractCase) (*Server, func() []string) {
@@ -242,8 +243,9 @@ func sourceViewContractServer(t *testing.T, options sourceViewContractCase) (*Se
 	capCalls, viewCalls := 0, 0
 	var db *store.Store
 	core := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gateRequest := options.gates != nil && (r.URL.Path == "/v8/management/inference-gates" || strings.HasPrefix(r.URL.Path, "/v8/management/inference-gates/"))
 		if r.Header.Get("Authorization") != "Bearer sourceview-contract-key" ||
-			r.Method != "GET" && !(r.Method == "POST" && r.URL.Path == "/v8/management/credential-quota/query" && options.query != nil) {
+			r.Method != "GET" && !gateRequest && !(r.Method == "POST" && r.URL.Path == "/v8/management/credential-quota/query" && options.query != nil) {
 			t.Error("not authenticated read")
 		}
 		mu.Lock()
@@ -285,9 +287,14 @@ func sourceViewContractServer(t *testing.T, options sourceViewContractCase) (*Se
 				options.query(w, r)
 				return
 			}
-			fallthrough
+			t.Errorf("unexpected quota query: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
 		default:
-			t.Error("unsafe management operation")
+			if gateRequest {
+				options.gates(w, r)
+				return
+			}
+			t.Errorf("unsafe management operation: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(404)
 		}
 	}))

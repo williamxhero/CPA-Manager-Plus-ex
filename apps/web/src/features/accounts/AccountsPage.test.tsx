@@ -1,3 +1,9 @@
+/* fork-requirement: CPAMP-15 */
+/* fork-requirement: CPAMP-16 */
+/* fork-requirement: CPAMP-18 */
+/* fork-requirement: CPAMP-23 */
+/* fork-requirement: CPAMP-24 */
+
 import axios, { AxiosError, AxiosHeaders, type AxiosAdapter } from 'axios';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { isValidElement, StrictMode } from 'react';
@@ -4117,38 +4123,42 @@ describe('AccountsPage replacement flows', () => {
     }
   );
 
-  it.each(['table', 'grid'] as const)(
-    'keeps exactly one re-login entry on a Codex row that needs reauthentication in the %s actions',
-    async (layout) => {
-      mocks.location = { pathname: '/accounts', search: `?layout=${layout}` };
-      const file = {
-        ...makeCodexFile('codex.json', 'auth-1', 'codex@example.com'),
-        status: 'error',
-        statusMessage: 'token_expired',
-        errorStatus: 401,
-        statusCode: 401,
-      } as AuthFileItem;
-      mocks.files = [file];
-      const selectionKey = getAuthFileSelectionKey(file);
-      const renderer = await renderAccountsPage();
-      const labels = findAccountCardByKey(renderer, selectionKey)
-        .findAll((node) => node.type === 'button')
-        .map((node) => node.props['aria-label']);
+  const expectSingleCodexRelogin = async (layout: 'table' | 'grid') => {
+    mocks.location = { pathname: '/accounts', search: `?layout=${layout}` };
+    const file = {
+      ...makeCodexFile('codex.json', 'auth-1', 'codex@example.com'),
+      status: 'error',
+      statusMessage: 'token_expired',
+      errorStatus: 401,
+      statusCode: 401,
+    } as AuthFileItem;
+    mocks.files = [file];
+    const renderer = await renderAccountsPage();
+    const card = findAccountCardByKey(renderer, getAuthFileSelectionKey(file));
+    const actions = card.findAll((node) => node.type === 'button');
+    const relogin = actions.filter(
+      (node) => node.props['aria-label'] === 'auth_files.credential_refresh_button'
+    );
 
-      expect(labels).toContain('auth_files.credential_refresh_button');
-      expect(labels).not.toContain('accounts.recommend_action_reauth');
+    expect(relogin).toHaveLength(1);
+    expect(actions.map((node) => node.props['aria-label'])).not.toContain(
+      'accounts.recommend_action_reauth'
+    );
 
-      await act(async () => {
-        findAccountCardButtonByAriaLabel(
-          renderer,
-          selectionKey,
-          'auth_files.credential_refresh_button'
-        ).props.onClick();
-        await Promise.resolve();
-      });
-      expect(mocks.lastCodexReauthProps?.open).toBe(true);
-    }
-  );
+    await act(async () => {
+      relogin[0].props.onClick();
+      await Promise.resolve();
+    });
+    expect(mocks.lastCodexReauthProps?.open).toBe(true);
+  };
+
+  it('offers one targeted re-login on an expired Codex table row', async () => {
+    await expectSingleCodexRelogin('table');
+  });
+
+  it('offers one targeted re-login on an expired Codex grid card', async () => {
+    await expectSingleCodexRelogin('grid');
+  });
 
   it('never requests per-credential pause intents while loading the page', async () => {
     const requested: string[] = [];
@@ -23857,7 +23867,7 @@ describe('AccountsPage replacement flows', () => {
     }
   );
 
-  it.each([true, false, undefined])('uses only an explicitly complete Codex inventory (complete=%s)', async (windowInventoryComplete) => {
+  const checkCodexInventory = async (windowInventoryComplete?: boolean) => {
     const authIndex = '0123456789abcdef';
     const file = { ...makeCodexFile('bound.json', authIndex, 'bound@example.com'), planType: 'plus' };
     mocks.files = [file];
@@ -23935,6 +23945,14 @@ describe('AccountsPage replacement flows', () => {
     } else {
       expect(quotaText()).toContain('5h');
     }
+  };
+
+  it('retires only main windows after an explicitly complete Codex inventory', async () => {
+    await checkCodexInventory(true);
+  });
+
+  it.each([false, undefined])('keeps primary windows without confirmed inventory completeness (complete=%s)', async (windowInventoryComplete) => {
+    await checkCodexInventory(windowInventoryComplete);
   });
 
   it.each(['success', 'network_error', undefined])('publishes Codex model refresh status %s to the selected credential only', async (modelQueryStatus) => {
@@ -24038,44 +24056,52 @@ describe('AccountsPage replacement flows', () => {
     expect(getAccountCardText(reopened, key)).toContain('Free');
   });
 
-  it('refreshes the adopted credential quota on the host subject after a confirmed reauthentication', async () => {
-    const authIndex = '0123456789abcdef';
-    const file = {
-      ...makeCodexFile('bound.json', authIndex, 'bound@example.com'),
-      account_id: 'bound-space',
-      last_refresh: 1_000,
-      modified: 1_100,
-    } as AuthFileItem;
-    mocks.files = [file];
-    const { calls, source } = installHostQuotaHarness({
-      authIndex, queryVersion: 7,
-      planAfterRefresh: () => ({ planType: 'free', modelQueryStatus: 'success', observedAtMs: Date.now() }),
-    });
-    const renderer = await renderAccountsPage();
+  it.each([7, 0])(
+    'refreshes the adopted credential quota once at host query version %s after confirmed reauthentication',
+    async (queryVersion) => {
+      const authIndex = '0123456789abcdef';
+      const file = {
+        ...makeCodexFile('bound.json', authIndex, 'bound@example.com'),
+        account_id: 'bound-space',
+        last_refresh: 1_000,
+        modified: 1_100,
+      } as AuthFileItem;
+      mocks.files = [file];
+      const { calls, source } = installHostQuotaHarness({
+        authIndex,
+        queryVersion,
+        planAfterRefresh: () => ({
+          planType: 'free',
+          modelQueryStatus: 'success',
+          observedAtMs: Date.now(),
+        }),
+      });
+      const renderer = await renderAccountsPage();
 
-    await act(async () => {
-      findAccountCardButtonByAriaLabel(
-        renderer,
-        getAuthFileSelectionKey(file),
-        'auth_files.credential_refresh_button'
-      ).props.onClick();
-    });
-    expect(calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
+      await act(async () => {
+        findAccountCardButtonByAriaLabel(
+          renderer,
+          getAuthFileSelectionKey(file),
+          'auth_files.credential_refresh_button'
+        ).props.onClick();
+      });
+      expect(calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
 
-    mocks.loadFiles.mockImplementationOnce(async () => {
-      mocks.files = [{ ...file, last_refresh: 3_000, modified: 3_100 }];
-      return mocks.files;
-    });
+      mocks.loadFiles.mockImplementationOnce(async () => {
+        mocks.files = [{ ...file, last_refresh: 3_000, modified: 3_100 }];
+        return mocks.files;
+      });
 
-    expect(await runCodexReauthSuccessAndCaptureError()).toBeUndefined();
-    await flushPromises();
+      expect(await runCodexReauthSuccessAndCaptureError()).toBeUndefined();
+      await flushPromises();
 
-    const posts = calls.filter(([, init]) => init?.method === 'POST');
-    expect(posts).toHaveLength(1);
-    expect(posts[0][0]).toBe('http://manager.local:18317/usage-service/full-refresh');
-    expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ purpose: 'manual', source });
-    expect(mocks.invalidateModels).toHaveBeenCalledWith(mocks.files[0], 'success', false);
-  });
+      const posts = calls.filter(([, init]) => init?.method === 'POST');
+      expect(posts).toHaveLength(1);
+      expect(posts[0][0]).toBe('http://manager.local:18317/usage-service/full-refresh');
+      expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ purpose: 'manual', source });
+      expect(mocks.invalidateModels).toHaveBeenCalledWith(mocks.files[0], 'success', false);
+    }
+  );
 
   it('reports a post-adoption quota failure separately from the confirmed reauthentication', async () => {
     const authIndex = '0123456789abcdef';

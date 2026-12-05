@@ -1,3 +1,5 @@
+/* fork-requirement: CPAMP-04 */
+
 import { describe, expect, it } from 'vitest';
 import {
   buildDashboardVersionReleaseURL,
