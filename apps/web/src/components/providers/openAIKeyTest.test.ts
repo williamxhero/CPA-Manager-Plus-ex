@@ -73,7 +73,7 @@ describe('testOpenAIKey', () => {
         header: { 'Content-Type': 'application/json' },
         data: JSON.stringify({
           model: 'test-model',
-          messages: [{ role: 'user', content: 'Hi' }],
+          messages: [{ role: 'user', content: 'Reply with OK.' }],
           stream: false,
           max_tokens: 5,
         }),

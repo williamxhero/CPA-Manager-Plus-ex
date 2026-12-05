@@ -1,5 +1,6 @@
 import { apiCallApi, getApiCallErrorDetails } from '@/services/api';
 import { buildHeaderObject, hasHeader, type HeaderEntry } from '@/utils/headers';
+import { requestOpenAIConnectivityTest } from '@/utils/openAIConnectivityTest';
 import { buildOpenAIChatCompletionsEndpoint, buildOpenAIModelsEndpoint } from './utils';
 
 export const OPENAI_KEY_TEST_TIMEOUT_MS = 30_000;
@@ -57,25 +58,35 @@ export async function testOpenAIKey(input: OpenAIKeyTestInput): Promise<void> {
     }
   }
 
-  const request = {
-    authIndex: input.authIndex,
-    proxyUrl: input.keyEntry.proxyUrl,
-    method: mode.kind === 'chat' ? 'POST' : 'GET',
-    url: endpoint,
-    header: Object.keys(headers).length ? headers : undefined,
-    ...(mode.kind === 'chat'
-      ? {
-          data: JSON.stringify({
-            model: mode.model.trim(),
-            messages: [{ role: 'user', content: 'Hi' }],
-            stream: false,
-            max_tokens: 5,
-          }),
-        }
-      : {}),
-  };
+  if (mode.kind === 'chat') {
+    const result = await requestOpenAIConnectivityTest(
+      apiCallApi.request,
+      {
+        authIndex: input.authIndex,
+        proxyUrl: input.keyEntry.proxyUrl?.trim() || undefined,
+        method: 'POST',
+        url: endpoint,
+        header: Object.keys(headers).length ? headers : undefined,
+      },
+      mode.model.trim(),
+      { timeout: OPENAI_KEY_TEST_TIMEOUT_MS }
+    );
+    if (result.statusCode < 200 || result.statusCode >= 300) {
+      throw new Error(getApiCallErrorDetails(result));
+    }
+    return;
+  }
 
-  const result = await apiCallApi.request(request, { timeout: OPENAI_KEY_TEST_TIMEOUT_MS });
+  const result = await apiCallApi.request(
+    {
+      authIndex: input.authIndex,
+      proxyUrl: input.keyEntry.proxyUrl,
+      method: 'GET',
+      url: endpoint,
+      header: Object.keys(headers).length ? headers : undefined,
+    },
+    { timeout: OPENAI_KEY_TEST_TIMEOUT_MS }
+  );
   if (result.statusCode < 200 || result.statusCode >= 300) {
     throw new Error(getApiCallErrorDetails(result));
   }

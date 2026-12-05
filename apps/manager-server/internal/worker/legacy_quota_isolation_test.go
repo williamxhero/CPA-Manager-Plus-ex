@@ -71,12 +71,12 @@ func TestLegacyQuotaIsolationPreservesOldWorkerAndRejectsLaterProbeFailure(t *te
 		t.Fatal("legacy worker did not disable")
 	}
 	mode.Store(503)
-	recovered, err := w.RecoverOwnedCooldown(ctx, "legacy.json", "legacy-index", "codex")
+	recovered, err := w.RecoverOwnedCooldown(ctx, "legacy.json", "legacy-index", "codex", nil)
 	if err == nil || recovered || !disabled.Load() || patches.Load() != 1 {
 		t.Fatal("transient mode probe failure fell back and recovered")
 	}
 	mode.Store(404)
-	recovered, err = w.RecoverOwnedCooldown(ctx, "legacy.json", "legacy-index", "codex")
+	recovered, err = w.RecoverOwnedCooldown(ctx, "legacy.json", "legacy-index", "codex", nil)
 	if err != nil || !recovered || disabled.Load() || patches.Load() != 2 {
 		t.Fatalf("old legacy recovery changed: recovered=%t err=%v patches=%d", recovered, err, patches.Load())
 	}

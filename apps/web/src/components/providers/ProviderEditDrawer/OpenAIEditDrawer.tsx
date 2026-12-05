@@ -545,7 +545,13 @@ export function OpenAIEditDrawer({
           headers: form.headers,
           authIndex: keyAuthIndex,
           ...(chatTestEnabled
-            ? { mode: { kind: 'chat' as const, model: modelName, auth: keyEntry.apiKey.trim() ? 'keyed' as const : 'keyless' as const } }
+            ? {
+                mode: {
+                  kind: 'chat' as const,
+                  model: modelName,
+                  auth: keyEntry.apiKey.trim() ? ('keyed' as const) : ('keyless' as const),
+                },
+              }
             : {}),
         });
         setKeyTestStatuses((prev) => {

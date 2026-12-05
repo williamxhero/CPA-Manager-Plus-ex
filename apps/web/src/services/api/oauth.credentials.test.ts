@@ -141,8 +141,7 @@ describe('plugin credential management HTTP contract', () => {
     'routes %s credentials through the plugin-aware core file APIs, never the plugin route',
     async (pluginId) => {
       const provider = pluginId === 'cpa-credential-qwen' ? 'qwen' : 'opencode-go';
-      // A node HTTP fixture cannot serve the Blob download the publish flow needs, so the
-      // call rejects here; this test pins the routing decision, not the completion.
+      // Fork plan credentials publish through Core auth-file APIs; the fixture completes the flow.
       await expect(
         oauthApi.submitPluginCredential(
           pluginId,
@@ -155,7 +154,7 @@ describe('plugin credential management HTTP contract', () => {
           },
           scope
         )
-      ).rejects.toThrow();
+      ).resolves.toMatchObject({ ok: true, label: 'Work' });
       const sequence = requests.map((entry) => `${entry.method} ${(entry.url ?? '').split('?')[0]}`);
       expect(sequence[0]).toBe('GET /v0/management/auth-files');
       expect(sequence).toContain('POST /v0/management/auth-files');

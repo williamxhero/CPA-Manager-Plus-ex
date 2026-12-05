@@ -248,10 +248,12 @@ import {
   formatQuotaRemainingPercentParts,
   formatQuotaResetDisplay,
   formatQuotaResetRelative,
+  formatQuotaResetTimestamp,
   formatQuotaResetTooltipParams,
   getAccountQuotaLifecycleBarOverride,
   getAccountSortFieldOption,
   getProviderLabel,
+  getQuotaResetRemainingDuration,
   getQuotaWindowReadableLabel,
   parsePriorityValue,
   resolveWindowDurationSeconds,
@@ -308,6 +310,19 @@ import {
 } from '@/features/accounts/model/accountReauthSession';
 import { beginAccountQuotaRequest } from '@/features/accounts/model/accountQuotaRequestGate';
 import {
+  CODEX_COOLDOWN_OWNER,
+  canReconcileCodexCooldownFromQuota,
+  classifyCodexCooldownIdentity,
+  codexCooldownOutcome,
+  getCodexCooldownTarget,
+  hasBlockingCodexCooldownDiagnostics,
+  hasCodexCooldownGeneration,
+  readCodexGatewayCooldown,
+  reconcileCodexCooldown,
+  shouldReloadAfterCooldown,
+  type CodexCooldownTarget,
+} from '@/features/accounts/model/codexCooldownSync';
+import {
   buildAccountOperationalItemsByRowKey,
   getAccountOperationalItemIdentityKey,
 } from '@/features/accounts/model/accountOperationalScope';
@@ -352,12 +367,14 @@ import {
   accountQuotaSnapshotApi,
   authFilesApi,
   consumeCodexRateLimitResetCredit,
+  createCodexRedeemRequestId,
   monitoringAnalyticsApi,
   usageServiceApi,
   type AccountActionCandidate,
   type AccountQuotaSnapshotObservationInput,
   type AccountQuotaSnapshotWriteEntry,
   type AccountQuotaSnapshotWindow,
+  type ConsumeCodexResetCreditResult,
   type MonitoringAnalyticsAccountStatRow,
   type MonitoringAnalyticsEventRow,
   type MonitoringAnalyticsRecentFailure,
@@ -370,7 +387,9 @@ import {
 } from '@/services/api';
 import type {
   AuthFileItem,
+  CodexConsumableResetCredit,
   CodexQuotaState,
+  CodexResetUnknownReconciliationResult,
   DevinQuotaData,
   DevinQuotaState,
   MetaQuotaData,
@@ -378,15 +397,35 @@ import type {
   XaiQuotaState,
 } from '@/types';
 import {
-  fetchCodexResetCredits,
-  type CodexResetCreditsData,
-  type CodexResetCreditsMergeInput,
-  shouldAutoFetchCodexResetCreditDetails,
+  acquireCodexResetCreditLocks,
   buildCodexResetCreditAutoFetchSignature,
-  resolveCodexResetCreditsObservationCount,
+  buildCodexResetCreditLockKey,
+  buildCodexResetCreditLockKeys,
+  clearCodexResetPendingIntent,
+  createCodexResetTransactionId,
+  fetchCodexResetCredits,
+  formatCodexResetCreditShortId,
+  getCodexResetPendingIntent,
+  hasCodexResetPendingIntentForCredential,
+  isCodexChatgptAccountIdInvalid,
+  isCodexResetCreditLocked,
+  isTerminalCodexResetReconciliationStatus,
+  mergeCodexResetCreditsEvidence,
+  reconcileCodexResetUnknownOutcome,
+  recordCodexResetCreditAudit,
+  recordCodexResetPendingIntent,
+  resolveCodexChatgptAccountId,
   resolveCodexResetCreditsCountEvidenceAtMs,
   resolveCodexResetCreditsDetailEvidenceAtMs,
-  mergeCodexResetCreditsEvidence,
+  resolveCodexResetCreditsObservationCount,
+  selectCodexResetCreditForConsumption,
+  shouldAutoFetchCodexResetCreditDetails,
+  updateCodexResetPendingIntent,
+  type CodexResetCreditLockHandle,
+  type CodexResetCreditsData,
+  type CodexResetCreditsMergeInput,
+  type CodexResetObservedCreditStatus,
+  type CodexResetPendingIntent,
 } from '@/utils/quota';
 import type { AuthJsonInputType } from '@/features/authFiles/sessionAuthConverter';
 import {
@@ -522,7 +561,7 @@ const getCardQuotaWindowGroups = (
 };
 
 type AccountQuotaRefreshOutcome =
-  | { status: 'success'; rateLimited?: boolean }
+  | { status: 'success'; rateLimited?: boolean; cooldownSyncFailed?: boolean }
   | { status: 'error'; error: string; errorStatus?: number }
   | { status: 'skipped'; reason: 'provider_rate_limit' }
   | { status: 'ignored' };
@@ -1311,6 +1350,32 @@ const resolveAccountQuotaSnapshotLabel = (
   return snapshot.provider_window_id;
 };
 
+const hasCodexResetCreditsAccountMismatch = (
+  targetFile: AuthFileItem,
+  data: Pick<CodexResetCreditsData, 'payloadAccountId' | 'rawCredits' | 'credits'>
+): boolean => {
+  const expectedAccountId = resolveCodexChatgptAccountId(targetFile);
+  if (!expectedAccountId) return false;
+  const payloadAccountId =
+    typeof data.payloadAccountId === 'string' ? data.payloadAccountId.trim() : '';
+  if (payloadAccountId && payloadAccountId !== expectedAccountId) {
+    return true;
+  }
+  for (const item of data.rawCredits ?? []) {
+    const itemAccountId = typeof item.accountId === 'string' ? item.accountId.trim() : '';
+    if (itemAccountId && itemAccountId !== expectedAccountId) {
+      return true;
+    }
+  }
+  for (const credit of data.credits ?? []) {
+    const creditAccountId = typeof credit.accountId === 'string' ? credit.accountId.trim() : '';
+    if (creditAccountId && creditAccountId !== expectedAccountId) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const accountsWorkspaceState = createWorkspaceConnectionState<AccountsWorkspaceUiState>();
 const accountConnectionParameters = new Set([
   'search', 'provider', 'status', 'plan', 'quota', 'operation',
@@ -1342,6 +1407,7 @@ function AccountsPageInner({
   const location = useLocation();
   const showNotification = useNotificationStore((state) => state.showNotification);
   const showConfirmation = useNotificationStore((state) => state.showConfirmation);
+  const hideConfirmation = useNotificationStore((state) => state.hideConfirmation);
   const apiBase = useAuthStore((state) => state.apiBase);
   const managementKey = useAuthStore((state) => state.managementKey);
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
@@ -1463,6 +1529,8 @@ function AccountsPageInner({
   // While the panel probe is still running the embedded manager is the expected
   // authority; do not let a persisted local quota snapshot paint as final.
   const hostCredentialQuotaExpected = featureAvailability.checking || backendCredentialQuota;
+  const filesRef = useRef(files);
+  filesRef.current = files;
 
   const [oauthViewMode, setOauthViewMode] = useState<'diagram' | 'list'>('list');
   const oauthState = useAuthFilesOauth({
@@ -1625,19 +1693,23 @@ function AccountsPageInner({
   const inlineNoteSavingRef = useRef(false);
   const inlineNoteInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    if (editingPriorityState && inlinePriorityInputRef.current) {
-      inlinePriorityInputRef.current.focus();
-      inlinePriorityInputRef.current.select();
-    }
-  }, [editingPriorityState]);
+  // Focus/select only when editing starts or changes rows, not when the draft value changes.
+  const editingPriorityRowKey = editingPriorityState?.rowKey ?? null;
+  const editingNoteRowKey = editingNoteState?.rowKey ?? null;
 
   useEffect(() => {
-    if (editingNoteState && inlineNoteInputRef.current) {
-      inlineNoteInputRef.current.focus();
-      inlineNoteInputRef.current.select();
-    }
-  }, [editingNoteState]);
+    if (!editingPriorityRowKey) return;
+    const input = inlinePriorityInputRef.current;
+    input?.focus();
+    input?.select();
+  }, [editingPriorityRowKey]);
+
+  useEffect(() => {
+    if (!editingNoteRowKey) return;
+    const input = inlineNoteInputRef.current;
+    input?.focus();
+    input?.select();
+  }, [editingNoteRowKey]);
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(() => initialWorkspaceUrlState.current.pageSize);
@@ -1741,9 +1813,11 @@ function AccountsPageInner({
   const credentialEvidenceScopeEpochRef = useRef(0);
   const hostRefreshScopeAbortRef = useRef<AbortController | null>(null);
   const hostQuotaRefreshVersionsRef = useRef<Map<string, number>>(new Map());
+  const passiveAccountsRefreshIdRef = useRef(0);
   if (activeCredentialEvidenceScopeKeyRef.current !== credentialEvidenceScopeKey) {
     activeCredentialEvidenceScopeKeyRef.current = credentialEvidenceScopeKey;
     credentialEvidenceScopeEpochRef.current += 1;
+    passiveAccountsRefreshIdRef.current += 1;
     completedHostPlanReads.current.clear();
     hostRefreshScopeAbortRef.current?.abort();
     hostRefreshScopeAbortRef.current = null;
@@ -1935,13 +2009,29 @@ function AccountsPageInner({
     checking: featureAvailability.checking,
     requestMonitoringAvailable: featureAvailability.requestMonitoringAvailable,
   });
+  const connectionEpochRef = useRef(0);
+  const activeResetBusyOwnerByKeyRef = useRef<Map<string, string>>(new Map());
+  const activeResetTransactionCleanupRef = useRef<
+    Map<
+      string,
+      {
+        transactionId: string;
+        cleanup: (reason: 'unmounted' | 'connection_changed') => void;
+      }
+    >
+  >(new Map());
 
   useEffect(() => {
     isMountedRef.current = true;
+    const resetCleanupMap = activeResetTransactionCleanupRef.current;
     return () => {
       isMountedRef.current = false;
       hostRefreshScopeAbortRef.current?.abort();
       hostRefreshScopeAbortRef.current = null;
+      for (const entry of Array.from(resetCleanupMap.values())) {
+        entry.cleanup('unmounted');
+      }
+      resetCleanupMap.clear();
     };
   }, []);
 
@@ -1949,6 +2039,11 @@ function AccountsPageInner({
     const previousConnectionFingerprint = oauthEditorConnectionFingerprintRef.current;
     oauthEditorConnectionFingerprintRef.current = connectionFingerprint;
     if (previousConnectionFingerprint === connectionFingerprint) return;
+    connectionEpochRef.current += 1;
+    for (const entry of Array.from(activeResetTransactionCleanupRef.current.values())) {
+      entry.cleanup('connection_changed');
+    }
+    activeResetTransactionCleanupRef.current.clear();
     setOauthExcludedEditorProvider(null);
     setOauthModelAliasEditorProvider(null);
     setAuthJsonPasteOpen(false);
@@ -2299,7 +2394,8 @@ function AccountsPageInner({
   const synchronizeInspectionCredentialMutations = useCallback(
     async (
       snapshot: CredentialInspectionSnapshot | null | undefined,
-      requireLatestCompletedRun: boolean
+      requireLatestCompletedRun: boolean,
+      onAttemptReload?: () => void
     ) => {
       const synchronizationScopeKey = credentialEvidenceScopeKey;
       if (activeCredentialEvidenceScopeKeyRef.current !== synchronizationScopeKey) return false;
@@ -2318,9 +2414,13 @@ function AccountsPageInner({
         return false;
       }
       const pending = synchronizingInspectionMutationsRef.current.get(scopedKey);
-      if (pending) return pending;
+      if (pending) {
+        onAttemptReload?.();
+        return pending;
+      }
 
       const coveredPendingSnapshots = new Map(pendingInspectionMutationSnapshotsRef.current);
+      onAttemptReload?.();
       const synchronization = (async () => {
         try {
           await reloadInspectionCredentialArtifacts({ requireSuccessfulReload: true });
@@ -2352,29 +2452,47 @@ function AccountsPageInner({
     ]
   );
 
-  const retryPendingInspectionCredentialMutations = useCallback(async () => {
-    const pendingSnapshot = Array.from(
-      pendingInspectionMutationSnapshotsRef.current.entries()
-    ).find(([key]) => key.startsWith(`${credentialEvidenceScopeKey}\u001e`))?.[1];
-    if (!pendingSnapshot) return false;
-    return synchronizeInspectionCredentialMutations(pendingSnapshot, false);
-  }, [credentialEvidenceScopeKey, synchronizeInspectionCredentialMutations]);
+  const retryPendingInspectionCredentialMutations = useCallback(
+    async (onAttemptReload?: () => void) => {
+      const pendingSnapshot = Array.from(
+        pendingInspectionMutationSnapshotsRef.current.entries()
+      ).find(([key]) => key.startsWith(`${credentialEvidenceScopeKey}\u001e`))?.[1];
+      if (!pendingSnapshot) return false;
+      return synchronizeInspectionCredentialMutations(pendingSnapshot, false, onAttemptReload);
+    },
+    [credentialEvidenceScopeKey, synchronizeInspectionCredentialMutations]
+  );
 
-  const loadInspectionSummaryAndSynchronize = useCallback(async () => {
+  const synchronizeInspectionSummaryAndMutations = useCallback(async () => {
     const refreshScopeKey = credentialEvidenceScopeKey;
     const snapshot = await loadInspectionSummary();
-    if (activeCredentialEvidenceScopeKeyRef.current !== refreshScopeKey) return;
-    if (snapshot) capturePendingInspectionEvidenceBaselineRef.current(snapshot);
-    const synchronizedLatest = await synchronizeInspectionCredentialMutations(snapshot, true);
-    if (!synchronizedLatest) {
-      await retryPendingInspectionCredentialMutations();
+    if (activeCredentialEvidenceScopeKeyRef.current !== refreshScopeKey) {
+      return { attemptedCredentialReload: false };
     }
+    if (snapshot) capturePendingInspectionEvidenceBaselineRef.current(snapshot);
+    let attemptedCredentialReload = false;
+    const markCredentialReloadAttempted = () => {
+      attemptedCredentialReload = true;
+    };
+    const synchronizedLatest = await synchronizeInspectionCredentialMutations(
+      snapshot,
+      true,
+      markCredentialReloadAttempted
+    );
+    if (!synchronizedLatest) {
+      await retryPendingInspectionCredentialMutations(markCredentialReloadAttempted);
+    }
+    return { attemptedCredentialReload };
   }, [
     credentialEvidenceScopeKey,
     loadInspectionSummary,
     retryPendingInspectionCredentialMutations,
     synchronizeInspectionCredentialMutations,
   ]);
+
+  const loadInspectionSummaryAndSynchronize = useCallback(async () => {
+    await synchronizeInspectionSummaryAndMutations();
+  }, [synchronizeInspectionSummaryAndMutations]);
 
   useLayoutEffect(() => {
     const prev = headerSnapshotContextRef.current;
@@ -2550,21 +2668,54 @@ function AccountsPageInner({
     backendCredentialQuota &&
     Boolean(featureAvailability.managerServiceBase) &&
     Boolean(managementKey);
-  // SPEC #102/#108/#151: only re-read buffer when the configured interval is due
-  // (or the user clicks refresh). Never poll on a fixed 60s / visibility timer.
+  const canPassivelyRefreshAuthFiles =
+    activeView === 'accounts' &&
+    connectionStatus === 'connected' &&
+    Boolean(connectionFingerprint) &&
+    Boolean(apiBase.trim()) &&
+    Boolean(managementKey.trim());
+  const canPassivelyRefreshAuthFilesRef = useRef(canPassivelyRefreshAuthFiles);
+  canPassivelyRefreshAuthFilesRef.current = canPassivelyRefreshAuthFiles;
+  const canRefreshAccountsOnCadence =
+    canLoadHeaderSnapshots ||
+    canLoadInspectionSummary ||
+    canReadCredentialQuota ||
+    canPassivelyRefreshAuthFiles;
+  // SPEC #102/#108/#151 + docs/official-balance-refresh.md: configured
+  // quotaRefreshIntervalMs is the only automatic refresh authority. Do not add a
+  // fixed 60s channel or invent a visibility-regain refresh path.
   const refreshAccountsEvidenceOnCadence = useCallback(async () => {
     if (canReadCredentialQuota) setCredentialListRevision((current) => current + 1);
-    await Promise.all([
-      canLoadHeaderSnapshots ? loadHeaderSnapshots() : Promise.resolve(),
-      canLoadInspectionSummary ? loadInspectionSummaryAndSynchronize() : Promise.resolve(),
-    ]);
-    setAccountHistoryAutoRefreshRevision((current) => current + 1);
+    const refreshScopeKey = credentialEvidenceScopeKey;
+    const refreshId = ++passiveAccountsRefreshIdRef.current;
+    const isCurrentCadenceRefresh = () =>
+      activeCredentialEvidenceScopeKeyRef.current === refreshScopeKey &&
+      passiveAccountsRefreshIdRef.current === refreshId;
+    const headerRefresh = canLoadHeaderSnapshots ? loadHeaderSnapshots() : Promise.resolve();
+    const inspectionResult = canLoadInspectionSummary
+      ? await synchronizeInspectionSummaryAndMutations().catch(() => ({
+          attemptedCredentialReload: false,
+        }))
+      : { attemptedCredentialReload: false };
+    const authFilesRefresh =
+      canPassivelyRefreshAuthFilesRef.current &&
+      !inspectionResult.attemptedCredentialReload &&
+      isCurrentCadenceRefresh()
+        ? loadFiles({ silent: true })
+        : Promise.resolve();
+    await Promise.all([headerRefresh, authFilesRefresh]);
+    if (!isCurrentCadenceRefresh()) return;
+    if (canLoadHeaderSnapshots || canLoadInspectionSummary || canReadCredentialQuota) {
+      setAccountHistoryAutoRefreshRevision((current) => current + 1);
+    }
   }, [
     canLoadHeaderSnapshots,
     canLoadInspectionSummary,
     canReadCredentialQuota,
+    credentialEvidenceScopeKey,
+    loadFiles,
     loadHeaderSnapshots,
-    loadInspectionSummaryAndSynchronize,
+    synchronizeInspectionSummaryAndMutations,
   ]);
 
   useHeaderRefresh(refreshActiveWorkspace);
@@ -2615,11 +2766,7 @@ function AccountsPageInner({
   }, []);
 
   useEffect(() => {
-    if (
-      activeView !== 'accounts' ||
-      !documentVisible ||
-      !(canLoadHeaderSnapshots || canLoadInspectionSummary || canReadCredentialQuota)
-    ) {
+    if (activeView !== 'accounts' || !documentVisible || !canRefreshAccountsOnCadence) {
       return;
     }
     const interval = readQuotaRefreshIntervalMs();
@@ -2644,13 +2791,20 @@ function AccountsPageInner({
     };
   }, [
     activeView,
-    canLoadHeaderSnapshots,
-    canLoadInspectionSummary,
-    canReadCredentialQuota,
+    canRefreshAccountsOnCadence,
     documentVisible,
     refreshAccountsEvidenceOnCadence,
     runtimeControlsEpoch,
   ]);
+
+  useEffect(() => {
+    if (!canRefreshAccountsOnCadence) {
+      passiveAccountsRefreshIdRef.current += 1;
+    }
+    return () => {
+      passiveAccountsRefreshIdRef.current += 1;
+    };
+  }, [canRefreshAccountsOnCadence]);
 
   useEffect(
     () => () => {
@@ -4770,6 +4924,9 @@ function AccountsPageInner({
       itemsByRowKey.set(
         row.selectionKey,
         (itemsByRowKey.get(row.selectionKey) ?? []).filter((cooldown) => {
+          if (row.provider === CODEX_CONFIG.type && classifyCodexCooldownIdentity(row.raw, cooldown) === 'conflicting') {
+            return false;
+          }
           const cooldownUsesFileNameFallback =
             getAccountOperationalItemIdentityKey(cooldown) ===
             getAuthFileCodexInspectionKeyForIdentity({ fileName: cooldown.authFileName });
@@ -4785,7 +4942,11 @@ function AccountsPageInner({
           return !isEvidenceOlderThan(
             Math.max(cooldown.disabledAtMs ?? 0, cooldown.createdAtMs ?? 0),
             Math.max(
-              cutoffs.healthyQuotaAtMs,
+              // A live, owned record is actionable even after a healthy quota read.
+              // Only a recovery or an explicit credential mutation supersedes it.
+              row.provider === CODEX_CONFIG.type && cooldown.owner === CODEX_COOLDOWN_OWNER
+                ? 0
+                : cutoffs.healthyQuotaAtMs,
               evidenceBoundary.cooldownAtMs,
               cooldownUsesFileNameFallback ? evidenceBoundary.fallbackCooldownAtMs : 0,
               statusBoundary?.cooldownAtMs ?? 0
@@ -6371,11 +6532,115 @@ function AccountsPageInner({
     setDetailEventsAppending(false);
   }, [selectedRowKey]);
 
+  const getObservedCreditStatusForPendingIntent = useCallback(
+    (
+      status: CodexResetUnknownReconciliationResult['status'],
+      matchedStatus?: string | null
+    ): CodexResetObservedCreditStatus => {
+      switch (status) {
+        case 'still_available_unverified':
+          return 'available';
+        case 'target_redeeming':
+          return 'redeeming';
+        case 'target_redeemed':
+          return 'redeemed';
+        case 'target_expired':
+        case 'target_no_longer_available':
+          return 'missing';
+        case 'unresolved_unknown': {
+          const normalized = matchedStatus?.trim().toLowerCase();
+          if (normalized === 'available') return 'available';
+          if (normalized === 'redeeming') return 'redeeming';
+          if (normalized === 'redeemed') return 'redeemed';
+          return 'unknown';
+        }
+      }
+    },
+    []
+  );
+
+  const reconcileStoredCodexResetPendingIntent = useCallback(
+    (
+      targetFile: AuthFileItem,
+      targetStoreKey: string,
+      targetConnectionFingerprint: string,
+      observation: CodexResetCreditsData | null | undefined
+    ): CodexResetUnknownReconciliationResult | null => {
+      if (!observation) return null;
+      const expectedAccountId = resolveCodexChatgptAccountId(targetFile);
+      const lockKey = buildCodexResetCreditLockKey({
+        connectionFingerprint: targetConnectionFingerprint,
+        accountId: expectedAccountId,
+        storeKey: targetStoreKey,
+      });
+      const pending = getCodexResetPendingIntent(lockKey);
+      if (!pending) return null;
+      const nowMs = Date.now();
+      const reconciliation = reconcileCodexResetUnknownOutcome({
+        targetCreditId: pending.creditId,
+        targetExpiresAtMs: pending.expiresAtMs,
+        verification: observation,
+        expectedAccountId,
+        nowMs,
+      });
+      if (isTerminalCodexResetReconciliationStatus(reconciliation.status)) {
+        clearCodexResetPendingIntent(lockKey, pending.transactionId);
+        return reconciliation;
+      }
+      const lastObservedCreditStatus = getObservedCreditStatusForPendingIntent(
+        reconciliation.status,
+        reconciliation.matchedObservation?.status
+      );
+      if (reconciliation.status === 'target_redeeming') {
+        updateCodexResetPendingIntent(lockKey, pending.transactionId, {
+          status: 'target_redeeming',
+          updatedAtMs: nowMs,
+          lastCheckedAtMs: nowMs,
+          lastObservedCreditStatus,
+        });
+      } else if (reconciliation.status === 'still_available_unverified') {
+        updateCodexResetPendingIntent(lockKey, pending.transactionId, {
+          status: 'still_available_unverified',
+          updatedAtMs: nowMs,
+          lastCheckedAtMs: nowMs,
+          lastObservedCreditStatus,
+        });
+      } else {
+        updateCodexResetPendingIntent(lockKey, pending.transactionId, {
+          updatedAtMs: nowMs,
+          lastCheckedAtMs: nowMs,
+          lastObservedCreditStatus,
+        });
+      }
+      return reconciliation;
+    },
+    [getObservedCreditStatusForPendingIntent]
+  );
+
   const loadCodexResetCreditDetails = useCallback(
-    (row: AccountRow): Promise<CodexResetCreditsData | null> => {
+    (
+      row: AccountRow,
+      options?: { allowClearUnknownGuard?: boolean }
+    ): Promise<CodexResetCreditsData | null> => {
+      const allowClearUnknownGuard = options?.allowClearUnknownGuard === true;
       const storeKey = CODEX_CONFIG.getStoreKey?.(row.raw) ?? row.fileName;
       const existing = codexResetCreditDetailRequestsRef.current.get(storeKey);
-      if (existing?.isCurrent()) return existing.promise;
+      if (existing?.isCurrent()) {
+        if (allowClearUnknownGuard) {
+          return existing.promise.then((data) => {
+            if (data) {
+              reconcileStoredCodexResetPendingIntent(
+                row.raw,
+                storeKey,
+                connectionFingerprint,
+                data
+              );
+            }
+            return data;
+          });
+        }
+        return existing.promise;
+      }
       if (existing) {
         codexResetCreditDetailRequestsRef.current.delete(storeKey);
       }
@@ -6398,6 +6663,9 @@ function AccountsPageInner({
           const data = await fetchCodexResetCredits(row.raw, t, authFilesRequestScope);
           if (!isCurrentRequest()) {
             return null;
+          }
+          if (!data.error && hasCodexResetCreditsAccountMismatch(row.raw, data)) {
+            return data;
           }
           const committed = commitIfQuotaCacheCurrent(cacheGeneration, () => {
             setCodexQuota((prev) => {
@@ -6467,6 +6735,14 @@ function AccountsPageInner({
               };
             });
           });
+          if (committed && allowClearUnknownGuard) {
+            reconcileStoredCodexResetPendingIntent(
+              row.raw,
+              storeKey,
+              capturedConnectionFingerprint,
+              data
+            );
+          }
           return committed ? data : null;
         } catch (err: unknown) {
           if (!isCurrentRequest()) {
@@ -6487,7 +6763,15 @@ function AccountsPageInner({
             });
           });
           return committed
-            ? { availableCount: null, credits: [], creditsObserved: false, error: message }
+            ? {
+                availableCount: null,
+                credits: [],
+                rawCredits: [],
+                payloadAccountId: null,
+                isRealtime: false,
+                creditsObserved: false,
+                error: message,
+              }
             : null;
         }
       })();
@@ -6505,7 +6789,7 @@ function AccountsPageInner({
       });
       return requestPromise;
     },
-    [authFilesRequestScope, connectionFingerprint, setCodexQuota, t]
+    [authFilesRequestScope, connectionFingerprint, reconcileStoredCodexResetPendingIntent, setCodexQuota, t]
   );
 
   useEffect(() => {
@@ -6518,10 +6802,16 @@ function AccountsPageInner({
     if (activeView !== 'accounts') return;
     if (detailTab !== 'quota') return;
     if (!selectedRow || selectedRow.provider !== CODEX_CONFIG.type) return;
+    const selectedStoreKey = CODEX_CONFIG.getStoreKey?.(selectedRow.raw) ?? selectedRow.fileName;
+    const pendingLockKey = buildCodexResetCreditLockKey({
+      connectionFingerprint,
+      accountId: resolveCodexChatgptAccountId(selectedRow.raw),
+      storeKey: selectedStoreKey,
+    });
+    if (getCodexResetPendingIntent(pendingLockKey)) return;
 
     const displayQuota = getDisplayCodexResetEvidenceQuota(selectedRow);
     if (!shouldAutoFetchCodexResetCreditDetails(displayQuota)) return;
-
     const signature = buildCodexResetCreditAutoFetchSignature(
       selectedRow.selectionKey,
       displayQuota
@@ -6554,6 +6844,7 @@ function AccountsPageInner({
     });
   }, [
     activeView,
+    connectionFingerprint,
     detailTab,
     getDisplayCodexResetEvidenceQuota,
     loadCodexResetCreditDetails,
@@ -6573,7 +6864,7 @@ function AccountsPageInner({
     if (!detailAnchor || !selectedRowKey) return;
     if (detailTab !== 'quota') return;
     if (selectedRow?.provider === CODEX_CONFIG.type && detailAnchor.id === 'reset-records') {
-      void loadCodexResetCreditDetails(selectedRow);
+      void loadCodexResetCreditDetails(selectedRow, { allowClearUnknownGuard: true });
     }
 
     let cancelled = false;
@@ -7227,10 +7518,131 @@ function AccountsPageInner({
     void loadDetailEvents(selectedRow);
   }, [detailEventsAutoLoadKey, detailTab, loadDetailEvents, selectedRow]);
 
+
+  const cooldownMutationBusy = configurationSaving || statusUpdating || batchFieldsUpdating;
+  const cooldownContextRef = useRef({
+    rows, requestEvidenceBySelectionKey, getFreshCodexHeaderSnapshot, cooldownMutationBusy,
+  });
+  useLayoutEffect(() => {
+    cooldownContextRef.current = {
+      rows, requestEvidenceBySelectionKey, getFreshCodexHeaderSnapshot, cooldownMutationBusy,
+    };
+  }, [rows, requestEvidenceBySelectionKey, getFreshCodexHeaderSnapshot, cooldownMutationBusy]);
+  const cooldownScopeGenerationRef = useRef(0);
+  useLayoutEffect(() => {
+    cooldownScopeGenerationRef.current += 1;
+  }, [connectionStatus, connectionFingerprint, featureAvailability.checking, managerConnectionFingerprint]);
+
+  const [clearingCodexCooldownKeys, setClearingCodexCooldownKeys] = useState<Set<string>>(new Set());
+  const clearingCodexCooldownKeysRef = useRef(new Map<string, symbol>());
+  useLayoutEffect(() => {
+    clearingCodexCooldownKeysRef.current.clear();
+    setClearingCodexCooldownKeys(new Set());
+  }, [connectionStatus, connectionFingerprint, featureAvailability.checking, managerConnectionFingerprint]);
+
+  const readCodexCooldowns = useCallback((): Promise<QuotaCooldownInfo[]> => {
+    const managerBase = featureAvailability.managerServiceBase;
+    return managerStorageAvailable && managerBase
+      ? usageServiceApi.getActiveQuotaCooldowns(managerBase, managementKey)
+      : Promise.resolve([]);
+  }, [featureAvailability.managerServiceBase, managementKey, managerStorageAvailable]);
+  const readCodexCooldownBaseline = useCallback(
+    () => readCodexCooldowns().catch(() => null), [readCodexCooldowns]
+  );
+
+  const getCooldownLockKeys = useCallback((row: AccountRow) => buildCodexResetCreditLockKeys({
+    connectionFingerprint,
+    accountId: resolveCodexChatgptAccountId(row.raw),
+    storeKey: getQuotaCredentialStoreKey(row.raw),
+  }), [connectionFingerprint]);
+  const hasBlockedCooldownTransaction = useCallback((row: AccountRow, authIndex: string) => {
+    const lockKeys = getCooldownLockKeys(row);
+    return lockKeys.some((key) => isCodexResetCreditLocked(key)) ||
+      hasCodexResetPendingIntentForCredential(connectionFingerprint, authIndex, lockKeys);
+  }, [connectionFingerprint, getCooldownLockKeys]);
+
+  // Account-level reset guards may change in another tab without any API call.
+  const [, setCooldownGuardRevision] = useState(0);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const refresh = (event: Event) => {
+      if (event.type === 'storage') {
+        const key = (event as StorageEvent).key;
+        if (key && !key.startsWith('cpamp:codex-reset')) return;
+      }
+      setCooldownGuardRevision((current) => current + 1);
+    };
+    window.addEventListener('storage', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
+
+  const reloadCooldownState = useCallback(async (includeManager: boolean): Promise<boolean> => {
+    const reads = await Promise.allSettled([
+      loadFiles({ silent: true, throwOnError: true }),
+      ...(managerStorageAvailable && includeManager ? [loadQuotaCooldowns({ throwOnError: true })] : []),
+    ]);
+    return reads.every((read) => read.status === 'fulfilled');
+  }, [loadFiles, loadQuotaCooldowns, managerStorageAvailable]);
+
+  const syncCodexCooldown = useCallback(
+    async (
+      row: AccountRow,
+      target: CodexCooldownTarget,
+      isCurrent: () => boolean,
+      refreshStartedAtMs: number
+    ) => {
+      const lockKeys = getCooldownLockKeys(row);
+      const hasPending = () => hasCodexResetPendingIntentForCredential(
+        connectionFingerprint, target.authIndex, lockKeys
+      );
+      if (!isCurrent() || hasPending()) return codexCooldownOutcome('stale_cancelled');
+      const lock = await acquireCodexResetCreditLocks(lockKeys);
+      if (!lock.acquired) return codexCooldownOutcome('stale_cancelled');
+      try {
+        return await reconcileCodexCooldown({
+          target,
+          isCurrent: () => {
+            const context = cooldownContextRef.current;
+            const latest = context.rows.find((item) => item.selectionKey === row.selectionKey);
+            return isCurrent() && !context.cooldownMutationBusy && !hasPending() && Boolean(latest && !hasBlockingCodexCooldownDiagnostics(
+              latest, context.requestEvidenceBySelectionKey.get(row.selectionKey),
+              context.getFreshCodexHeaderSnapshot(latest.raw), refreshStartedAtMs
+            )) && lock.renew();
+          },
+          readInventory: async () => (await authFilesApi.list(authFilesRequestScope)).files,
+          readCooldowns: readCodexCooldowns,
+          resetGateway: async (authIndex) =>
+            (await authFilesApi.resetQuota(authIndex, authFilesRequestScope)).status === 'ok',
+          recoverManager: async (record) => (await usageServiceApi.recoverQuotaCooldown(
+            featureAvailability.managerServiceBase, managementKey, {
+              authFileName: record.authFileName,
+              authIndex: target.authIndex,
+              provider: 'codex',
+              mode: 'conditional',
+              expectedCooldownId: record.id,
+              expectedUpdatedAtMs: record.updatedAtMs,
+              expectedAccountId: target.accountId || undefined,
+              expectedAccountSnapshot: target.accountSnapshot || undefined,
+            }
+          )).recovered,
+        });
+      } finally {
+        lock.release();
+      }
+    },
+    [authFilesRequestScope, connectionFingerprint, featureAvailability.managerServiceBase, getCooldownLockKeys, managementKey, readCodexCooldowns]
+  );
+
   const refreshQuotaForRow = useCallback(
     async (
       row: AccountRow,
-      mode: AccountQuotaRefreshMode = 'summary'
+      mode: AccountQuotaRefreshMode = 'summary',
+      syncCooldown = true,
+      batchCooldown?: { baseline: Promise<QuotaCooldownInfo[] | null>; requestReload: () => void }
     ): Promise<AccountQuotaRefreshOutcome> => {
       if (backendCredentialQuota) {
         if (!row.authIndex || !featureAvailability.managerServiceBase)
@@ -7269,22 +7681,14 @@ function AccountsPageInner({
       const refreshWithConfig = <TState, TData>(
         config: QuotaConfig<TState, TData>,
         setQuota: QuotaSetter<TState>,
-        currentState?: TState
-      ) => {
-        const storeKey = config.getStoreKey?.(row.raw) ?? row.fileName;
-        return refreshQuotaWithConfig({
-          config,
-          file: row.raw,
-          setQuota,
-          t,
-          isCurrent: beginAccountQuotaRequest(
-            quotaRequestVersionsRef.current,
-            `${config.type}:${storeKey}`
-          ),
-          requestScope: authFilesRequestScope,
-          currentState,
-        });
-      };
+        currentState?: TState,
+        isCurrent = beginAccountQuotaRequest(
+          quotaRequestVersionsRef.current,
+          `${config.type}:${config.getStoreKey?.(row.raw) ?? row.fileName}`
+        )
+      ) => refreshQuotaWithConfig({
+        config, file: row.raw, setQuota, t, isCurrent, requestScope: authFilesRequestScope, currentState,
+      });
       switch (row.provider) {
         case CODEX_CONFIG.type: {
           // Any quota refresh supersedes an in-flight reset-credit verification
@@ -7299,15 +7703,63 @@ function AccountsPageInner({
             `${CODEX_CONFIG.type}:reset-credits:${key}`
           );
           codexResetCreditDetailRequestsRef.current.delete(key);
-          const config = mode === 'detail' ? CODEX_CONFIG : CODEX_SUMMARY_CONFIG;
+          const quotaConfig = mode === 'detail' ? CODEX_CONFIG : CODEX_SUMMARY_CONFIG;
+          const isQuotaCurrent = beginAccountQuotaRequest(
+            quotaRequestVersionsRef.current, `${CODEX_CONFIG.type}:${key}`
+          );
+          const scopeGeneration = cooldownScopeGenerationRef.current;
+          const connectionEpoch = connectionEpochRef.current;
+          const cacheGeneration = captureQuotaCacheGeneration();
+          const isConnectionCurrent = () => isMountedRef.current && connectionEpochRef.current === connectionEpoch;
+          const isScopeCurrent = () => isConnectionCurrent() && cooldownScopeGenerationRef.current === scopeGeneration;
+          const isCurrent = () => isScopeCurrent() && isQuotaCurrent() &&
+            captureQuotaCacheGeneration() === cacheGeneration;
+          const refreshStartedAtMs = Date.now();
+          const authIndex = normalizeAuthIndex(row.raw.authIndex ?? row.raw.auth_index) ?? '';
+          const isResetLocked = () => getCooldownLockKeys(row).some((lockKey) => isCodexResetCreditLocked(lockKey));
+          const resetLockedAtStart = isResetLocked();
+          const config: typeof quotaConfig = {
+            ...quotaConfig,
+            buildSuccessState: (data, file, current) => resetLockedAtStart || isResetLocked()
+              ? CODEX_SUMMARY_CONFIG.buildSuccessState({
+                ...data,
+                rateLimitResetCreditsAvailableCount: null,
+                rateLimitResetCredits: [],
+                rateLimitResetCreditsError: null,
+                resetCreditsCountSource: 'summary',
+                resetCreditsCountEvidenceAtMs: null,
+                resetCreditsDetailEvidenceAtMs: null,
+                resetCreditsEvidenceAtMs: null,
+              }, file, current)
+              : quotaConfig.buildSuccessState(data, file, current),
+          };
+          const blockedAtStart = hasBlockedCooldownTransaction(row, authIndex);
+          const canSync = syncCooldown && !blockedAtStart && connectionStatus === 'connected' &&
+            !featureAvailability.checking && !cooldownMutationBusy;
+          let baselineReady = false;
+          const cooldownBaseline = canSync
+            ? (batchCooldown?.baseline ?? readCodexCooldownBaseline()).then((records) => {
+              baselineReady = true;
+              return records;
+            }) : undefined;
           const result = await refreshWithConfig(
             config,
             setCodexQuota,
-            getScopedQuotaState(CODEX_CONFIG, baseQuotaStores.codexQuota, row.raw)
+            getScopedQuotaState(CODEX_CONFIG, baseQuotaStores.codexQuota, row.raw),
+            isCurrent
           );
+          const baselineReadyBeforeQuota = baselineReady;
           const outcome = toAccountQuotaRefreshOutcome(result);
-          if (!result || result.status !== 'success') return outcome;
+          if (!result || result.status !== 'success' || !isCurrent()) return outcome;
           const refreshedQuota = result.state;
+          if (syncCooldown && mode === 'detail' && !resetLockedAtStart && !isResetLocked()) {
+            reconcileStoredCodexResetPendingIntent(
+              row.raw,
+              key,
+              connectionFingerprint,
+              result.data.resetCreditsObservation
+            );
+          }
           if (mode === 'summary' && supersededResetRequest) {
             // The refresh intentionally invalidated an in-flight dedicated read.
             // Do not immediately recreate the exact same automatic reconciliation
@@ -7317,12 +7769,55 @@ function AccountsPageInner({
               buildCodexResetCreditAutoFetchSignature(row.selectionKey, refreshedQuota)
             );
           }
+          if (!syncCooldown) return outcome;
           const healthyQuota = isKnownHealthyCodexQuota(refreshedQuota);
-          invalidateCodexCredentialStatusForSelectionKeys([row.selectionKey], {
-            supersedeAuthenticationActionEvidence: true,
-            supersedeQuotaActionEvidence: healthyQuota,
-            supersedeCooldownEvidence: healthyQuota,
-          });
+          const records = await cooldownBaseline;
+          if (!isCurrent()) return { status: 'ignored' };
+          // A failed Manager read leaves cooldown state unknown. Keep refreshed
+          // quota, but do not infer that the credential has no Manager cooldown.
+          if (records === null) return { status: 'success', cooldownSyncFailed: true };
+          if (!canSync || hasBlockedCooldownTransaction(row, authIndex) ||
+              clearingCodexCooldownKeysRef.current.has(getAccountQuotaRefreshKey(row)) ||
+              resettingQuotaKeysRef.current.has(`${CODEX_CONFIG.type}:${key}`)) return outcome;
+
+          const cooldownTarget = getCodexCooldownTarget(row.raw, records ?? []);
+          if (!cooldownTarget) {
+            invalidateCodexCredentialStatusForSelectionKeys([row.selectionKey], {
+              supersedeAuthenticationActionEvidence: true,
+              supersedeQuotaActionEvidence: healthyQuota,
+              supersedeCooldownEvidence: healthyQuota && !records?.some((record) =>
+                record.owner && record.authFileName === row.fileName && normalizeAuthIndex(record.authIndex) === authIndex
+              ),
+            });
+            return outcome;
+          }
+          // An initial record first observed after quota completed can be newer
+          // than that quota. Do not treat it as the pre-refresh baseline.
+          if (!baselineReadyBeforeQuota || !canReconcileCodexCooldownFromQuota(
+            refreshedQuota, result.data.mainRateLimitHealthy
+          )) return outcome;
+          if (cooldownTarget.manager && Math.max(
+            cooldownTarget.manager.createdAtMs ?? 0,
+            cooldownTarget.manager.updatedAtMs ?? 0,
+            cooldownTarget.manager.disabledAtMs ?? 0
+          ) > refreshStartedAtMs) return outcome;
+
+          const sync = await syncCodexCooldown(row, cooldownTarget, isCurrent, refreshStartedAtMs);
+          let reloaded = true;
+          if (isConnectionCurrent() && shouldReloadAfterCooldown(sync)) {
+            if (batchCooldown) batchCooldown.requestReload();
+            else reloaded = await reloadCooldownState(isScopeCurrent());
+          }
+          if (!isCurrent()) return { status: 'ignored' };
+          if (sync.status === 'complete_success') {
+            invalidateCodexCredentialStatusForSelectionKeys([row.selectionKey], {
+              supersedeAuthenticationActionEvidence: true,
+              supersedeQuotaActionEvidence: true,
+            });
+          }
+          if (!reloaded || sync.status === 'failed' || sync.status === 'partial_success') {
+            return { status: 'success', cooldownSyncFailed: true };
+          }
           return outcome;
         }
         case CLAUDE_CONFIG.type:
@@ -7402,6 +7897,14 @@ function AccountsPageInner({
       featureAvailability.managerServiceBase,
       invalidateCodexCredentialStatusForSelectionKeys,
       refreshHostCredentialQuota,
+      connectionStatus,
+      featureAvailability.checking,
+      cooldownMutationBusy,
+      getCooldownLockKeys,
+      hasBlockedCooldownTransaction,
+      reloadCooldownState,
+      readCodexCooldownBaseline,
+      syncCodexCooldown,
       setAntigravityQuota,
       setClaudeQuota,
       setCodexQuota,
@@ -7414,6 +7917,8 @@ function AccountsPageInner({
       t,
       authFilesRequestScope,
       baseQuotaStores,
+      connectionFingerprint,
+      reconcileStoredCodexResetPendingIntent,
     ]
   );
 
@@ -7444,6 +7949,11 @@ function AccountsPageInner({
         setQuotaRefreshing(true);
         const blockedProviders = new Set<string>();
         let selectedDetailSucceeded = false;
+        const cooldownScope = cooldownScopeGenerationRef.current;
+        let cooldownNeedsReload = false;
+        const batchCooldown = refreshable.some((row) => row.provider === CODEX_CONFIG.type)
+          ? { baseline: readCodexCooldownBaseline(), requestReload: () => { cooldownNeedsReload = true; } }
+          : undefined;
         try {
           const results = await runProviderCredentialTaskPlan<
             AccountRow,
@@ -7461,7 +7971,7 @@ function AccountsPageInner({
               if (blockedProviders.has(providerKey)) {
                 return { status: 'skipped', reason: 'provider_rate_limit' };
               }
-              const outcome = await refreshQuotaForRow(item, 'summary');
+              const outcome = await refreshQuotaForRow(item, 'summary', true, batchCooldown);
               if (outcome.status === 'success' && selectedRowKeyRef.current === item.selectionKey) {
                 selectedDetailSucceeded = true;
               }
@@ -7474,6 +7984,8 @@ function AccountsPageInner({
               return outcome;
             }
           );
+          const reloaded = !cooldownNeedsReload || !isMountedRef.current || !isCurrentBatch() ||
+            await reloadCooldownState(cooldownScopeGenerationRef.current === cooldownScope);
           if (!isCurrentBatch()) return;
           const currentResults = results.filter((result) => result.status !== 'ignored');
           if (currentResults.length === 0) return;
@@ -7491,6 +8003,12 @@ function AccountsPageInner({
             (result): result is Extract<AccountQuotaRefreshOutcome, { status: 'error' }> =>
               result.status === 'error'
           );
+          const cooldownSyncFailed = !reloaded || currentResults.some(
+            (result) => result.status === 'success' && result.cooldownSyncFailed === true
+          );
+          if (cooldownSyncFailed) {
+            showNotification(t('codex_quota.cooldown_sync_failed'), 'warning');
+          }
           const totalCount = taskPlan.length;
 
           if (successCount > 0) {
@@ -7517,7 +8035,7 @@ function AccountsPageInner({
                 }),
                 'error'
               );
-            } else {
+            } else if (!cooldownSyncFailed) {
               showNotification(t('accounts.quota_refresh_success', { name }), 'success');
             }
             return;
@@ -7532,7 +8050,7 @@ function AccountsPageInner({
               }),
               successCount === 0 ? 'error' : 'warning'
             );
-          } else if (rateLimitedSuccessCount > 0 || rateLimitSkippedCount > 0) {
+          } else if (rateLimitedSuccessCount > 0 || rateLimitSkippedCount > 0 || cooldownSyncFailed) {
             showNotification(
               t('accounts.quota_refresh_result', {
                 success: successCount,
@@ -7575,7 +8093,7 @@ function AccountsPageInner({
       quotaRefreshBatchRef.current = { connectionFingerprint, generation, promise: batchPromise };
       return batchPromise;
     },
-    [accountDisplayMode, backendCredentialQuota, connectionFingerprint, credentialEvidenceScopeEpoch, refreshQuotaForRow, showNotification, t]
+    [accountDisplayMode, backendCredentialQuota, connectionFingerprint, credentialEvidenceScopeEpoch, refreshQuotaForRow, showNotification, t, readCodexCooldownBaseline, reloadCooldownState]
   );
 
   const refreshAccountQuota = useCallback(
@@ -7621,12 +8139,16 @@ function AccountsPageInner({
           );
         } else if (result.status === 'success') {
           const isRateLimited = result.rateLimited === true;
-          showNotification(
-            isRateLimited
-              ? t('accounts.quota_refresh_partial_rate_limited', { name })
-              : t('accounts.quota_refresh_success', { name }),
-            isRateLimited ? 'warning' : 'success'
-          );
+          if (result.cooldownSyncFailed) {
+            showNotification(t('codex_quota.cooldown_sync_failed'), 'warning');
+          } else {
+            showNotification(
+              isRateLimited
+                ? t('accounts.quota_refresh_partial_rate_limited', { name })
+                : t('accounts.quota_refresh_success', { name }),
+              isRateLimited ? 'warning' : 'success'
+            );
+          }
           setListWindowUsageRefreshRevision((current) => current + 1);
           if (selectedRowKeyRef.current === row.selectionKey) {
             setAccountQuotaRefreshRevision((current) => current + 1);
@@ -7649,6 +8171,129 @@ function AccountsPageInner({
 
   const isManualQuotaRefreshing = (row: AccountRow): boolean =>
     manualQuotaRefreshingKeys.has(getAccountQuotaRefreshKey(row));
+
+  const cooldownDetailEpochRef = useRef(0);
+  useLayoutEffect(() => {
+    cooldownDetailEpochRef.current += 1;
+  }, [selectedRowKey, detailTab]);
+
+  const clearCodexCooldown = useCallback(async (row: AccountRow) => {
+    const refreshKey = getAccountQuotaRefreshKey(row);
+    const requestKey = `${CODEX_CONFIG.type}:${getQuotaCredentialStoreKey(row.raw)}`;
+    if (connectionStatus !== 'connected' || featureAvailability.checking || cooldownMutationBusy ||
+        selectedRowKeyRef.current !== row.selectionKey || quotaRefreshBatchRef.current ||
+        clearingCodexCooldownKeysRef.current.has(refreshKey) ||
+        manualQuotaRefreshingKeysRef.current.has(refreshKey) ||
+        resettingQuotaKeysRef.current.has(requestKey)) return;
+    const target = getCodexCooldownTarget(
+      row.raw, managerStorageAvailable ? quotaCooldownsRef.current.values() : []
+    );
+    if (!target || hasBlockedCooldownTransaction(row, target.authIndex) ||
+        (target.manager && !hasCodexCooldownGeneration(target.manager))) return;
+
+    const token = Symbol();
+    clearingCodexCooldownKeysRef.current.set(refreshKey, token);
+    setClearingCodexCooldownKeys((current) => new Set(current).add(refreshKey));
+    const scopeGeneration = cooldownScopeGenerationRef.current;
+    const connectionEpoch = connectionEpochRef.current;
+    const detailEpoch = cooldownDetailEpochRef.current;
+    const cacheGeneration = captureQuotaCacheGeneration();
+    const isQuotaCurrent = beginAccountQuotaRequest(quotaRequestVersionsRef.current, requestKey);
+    const isConnectionCurrent = () => isMountedRef.current && connectionEpochRef.current === connectionEpoch;
+    const isScopeCurrent = () => isConnectionCurrent() && cooldownScopeGenerationRef.current === scopeGeneration;
+    const isInDetail = () => isScopeCurrent() && cooldownDetailEpochRef.current === detailEpoch;
+    const isCurrent = () => isInDetail() && isQuotaCurrent() &&
+      captureQuotaCacheGeneration() === cacheGeneration &&
+      clearingCodexCooldownKeysRef.current.get(refreshKey) === token;
+    const finish = () => {
+      if (clearingCodexCooldownKeysRef.current.get(refreshKey) !== token) return;
+      clearingCodexCooldownKeysRef.current.delete(refreshKey);
+      if (isMountedRef.current) {
+        setClearingCodexCooldownKeys((current) => {
+          const next = new Set(current);
+          next.delete(refreshKey);
+          return next;
+        });
+      }
+    };
+    const refreshStartedAtMs = Date.now();
+    const execute = async () => {
+      if (!isCurrent()) return;
+      if (hasBlockedCooldownTransaction(row, target.authIndex)) {
+        showNotification(t('codex_quota.cooldown_clear_reset_busy'), 'warning');
+        return;
+      }
+      const sync = await syncCodexCooldown(row, target, isCurrent, refreshStartedAtMs);
+      // Selection/request changes suppress old feedback, not reconciliation of a
+      // write that already reached the current connection.
+      const reload = isConnectionCurrent() && shouldReloadAfterCooldown(sync)
+        ? reloadCooldownState(isScopeCurrent()) : Promise.resolve(true);
+      let quotaRefreshed = true;
+      if (isCurrent() && (sync.gateway === 'succeeded' || sync.manager === 'succeeded')) {
+        if (sync.status === 'complete_success') {
+          invalidateCodexCredentialStatusForSelectionKeys([row.selectionKey], {
+            supersedeAuthenticationActionEvidence: true,
+            supersedeQuotaActionEvidence: true,
+          });
+        }
+        quotaRefreshed = (await refreshQuotaForRow(row, 'summary', false)).status === 'success';
+      }
+      const reloaded = await reload;
+      if (!isInDetail()) return;
+      if (sync.status === 'partial_success') {
+        showNotification(t(reloaded && quotaRefreshed ? 'codex_quota.cooldown_clear_partial' : 'codex_quota.cooldown_clear_partial_reload_failed'), 'warning');
+      } else if (sync.status === 'stale_cancelled') {
+        showNotification(t('codex_quota.cooldown_clear_stale'), 'warning');
+      } else if (sync.status === 'failed') {
+        showNotification(t('codex_quota.cooldown_clear_failed'), 'error');
+      } else if (quotaRefreshed && reloaded) {
+        showNotification(t('codex_quota.cooldown_clear_success'), 'success');
+      } else {
+        showNotification(t('codex_quota.cooldown_clear_reload_failed'), 'warning');
+      }
+    };
+
+    let awaitingConfirmation = false;
+    let confirmed = false;
+    try {
+      const data = await CODEX_SUMMARY_CONFIG.fetchQuota(row.raw, t, authFilesRequestScope);
+      if (!isCurrent()) return;
+      if (canReconcileCodexCooldownFromQuota(
+        CODEX_SUMMARY_CONFIG.buildSuccessState(data, row.raw), data.mainRateLimitHealthy
+      )) {
+        await execute();
+      } else if (!target.manager && target.gateway && data.mainRateLimitExhausted === true) {
+        awaitingConfirmation = true;
+        showConfirmation({
+          title: t('codex_quota.cooldown_clear_action'),
+          message: t('codex_quota.cooldown_clear_exhausted_warning'),
+          confirmText: t('codex_quota.cooldown_clear_action'),
+          variant: 'danger',
+          onCancel: finish,
+          onConfirm: async () => {
+            if (confirmed) return;
+            confirmed = true;
+            try {
+              await execute();
+            } finally {
+              finish();
+            }
+          },
+        });
+      } else {
+        showNotification(t('codex_quota.cooldown_clear_quota_unconfirmed'), 'warning');
+      }
+    } catch {
+      awaitingConfirmation = false;
+      if (isInDetail()) showNotification(t('codex_quota.cooldown_clear_failed'), 'error');
+    } finally {
+      if (!awaitingConfirmation) finish();
+    }
+  }, [
+    authFilesRequestScope, cooldownMutationBusy, connectionStatus, featureAvailability.checking,
+    hasBlockedCooldownTransaction, invalidateCodexCredentialStatusForSelectionKeys, reloadCooldownState,
+    managerStorageAvailable, refreshQuotaForRow, showConfirmation, showNotification, syncCodexCooldown, t,
+  ]);
 
   const refreshAccountHistory = useCallback(
     (row: AccountRow): Promise<void> => {
@@ -7863,16 +8508,118 @@ function AccountsPageInner({
     [getDisplayCodexResetEvidenceQuota]
   );
 
+  const formatResetCreditRemainingText = useCallback(
+    (expiresAtMs: number, nowMs: number): string => {
+      const duration = getQuotaResetRemainingDuration(expiresAtMs, nowMs);
+      if (!duration) return '';
+      switch (duration.unit) {
+        case 'day':
+          return t('codex_quota.reset_credit_expiry_remaining_days', {
+            count: duration.value,
+            days: duration.value,
+          });
+        case 'hour':
+          return t('codex_quota.reset_credit_expiry_remaining_hours', {
+            count: duration.value,
+            hours: duration.value,
+          });
+        case 'minute':
+          return t('codex_quota.reset_credit_expiry_remaining_minutes', {
+            count: duration.value,
+            minutes: duration.value,
+          });
+        case 'subminute':
+          return t('codex_quota.reset_credit_expiry_remaining_less_than_minute');
+      }
+    },
+    [t]
+  );
+
   const resetCodexQuotaForRow = useCallback(
     (row: AccountRow) => {
       if (!canResetCodexQuota(row)) return;
       const storeKey = CODEX_CONFIG.getStoreKey?.(row.raw) ?? row.fileName;
       const requestKey = `${CODEX_CONFIG.type}:${storeKey}`;
+      const displayName = getDisplayAccount(row);
+      const capturedAuthIndex = normalizeAuthIndex(
+        row.raw['auth_index'] ?? row.raw.authIndex ?? row.authIndex
+      );
+      if (!capturedAuthIndex) return;
+
+      if (isCodexChatgptAccountIdInvalid(row.raw)) {
+        const message = t('codex_quota.invalid_account_id', {
+          defaultValue: 'Codex credential has an invalid or conflicting ChatGPT account ID',
+        });
+        recordCodexResetCreditAudit({
+          timestampIso: new Date().toISOString(),
+          accountLabel: displayName,
+          accountId: null,
+          authIndex: capturedAuthIndex,
+          creditId: null,
+          consumedCreditId: null,
+          redeemRequestId: null,
+          selectionMode: 'auto_fefo',
+          selectedWasEarliest: null,
+          outcome: 'verification_failed',
+          reconciliationStatus: 'not_needed',
+          gatewayResetStatus: 'skipped',
+          managerCooldownStatus: 'skipped',
+          reason: 'invalid_account_id',
+        });
+        showNotification(
+          t('codex_quota.reset_verify_failed', { name: displayName, message }),
+          'error'
+        );
+        return;
+      }
+
+      const capturedAccountId = resolveCodexChatgptAccountId(row.raw);
+      const capturedConnectionFingerprint = connectionFingerprint;
+      const lockKeys = buildCodexResetCreditLockKeys({
+        connectionFingerprint: capturedConnectionFingerprint,
+        accountId: capturedAccountId,
+        storeKey,
+      });
+      const [lockKey] = lockKeys;
+
       if (resettingQuotaKeysRef.current.has(requestKey)) return;
+
+      const transactionId = createCodexResetTransactionId();
+      const cacheGeneration = captureQuotaCacheGeneration();
+      const capturedConnectionEpoch = connectionEpochRef.current;
+      const isContextCurrent = () =>
+        isMountedRef.current &&
+        connectionEpochRef.current === capturedConnectionEpoch &&
+        oauthEditorConnectionFingerprintRef.current === capturedConnectionFingerprint &&
+        captureQuotaCacheGeneration() === cacheGeneration;
+
+      activeResetBusyOwnerByKeyRef.current.set(requestKey, transactionId);
       resettingQuotaKeysRef.current.add(requestKey);
       setResettingQuotaKeys((prev) => new Set(prev).add(requestKey));
-      const endResetTransaction = () => {
+
+      let lockHandle: CodexResetCreditLockHandle | null = null;
+      let transactionEnded = false;
+      let confirmationOpen = false;
+      let confirmed = false;
+      let lockKeepaliveTimer: ReturnType<typeof setInterval> | null = null;
+      let activeAuditCreditId: string | null = null;
+      let activeAuditRedeemRequestId: string | null = null;
+      let activeAuditSelectedWasEarliest: boolean | null = null;
+
+      const stopLockKeepalive = () => {
+        if (lockKeepaliveTimer !== null) {
+          clearInterval(lockKeepaliveTimer);
+          lockKeepaliveTimer = null;
+        }
+      };
+
+      const detachBusyUiKeyIfOwned = () => {
+        if (activeResetBusyOwnerByKeyRef.current.get(requestKey) !== transactionId) {
+          return;
+        }
+        activeResetBusyOwnerByKeyRef.current.delete(requestKey);
         if (!resettingQuotaKeysRef.current.delete(requestKey)) return;
+        if (!isMountedRef.current) return;
         setResettingQuotaKeys((prev) => {
           if (!prev.has(requestKey)) return prev;
           const next = new Set(prev);
@@ -7880,107 +8627,93 @@ function AccountsPageInner({
           return next;
         });
       };
-      const displayName = getDisplayAccount(row);
-      const cacheGeneration = captureQuotaCacheGeneration();
 
-      const runResetTransaction = async () => {
-        // A pending dedicated read can be reused for verification only when
-        // no quota refresh has started since it was issued. A newer quota
-        // generation requires a fresh read before any mutation.
-        const inFlight = codexResetCreditDetailRequestsRef.current.get(storeKey);
-        const quotaGeneration = quotaRequestVersionsRef.current.get(requestKey) ?? 0;
-        if (inFlight?.isCurrent() && inFlight.quotaGenerationAtStart !== quotaGeneration) {
-          beginAccountQuotaRequest(
-            quotaRequestVersionsRef.current,
-            `${CODEX_CONFIG.type}:reset-credits:${storeKey}`
-          );
-          codexResetCreditDetailRequestsRef.current.delete(storeKey);
+      const endResetTransaction = () => {
+        if (transactionEnded) return;
+        transactionEnded = true;
+        confirmationOpen = false;
+        stopLockKeepalive();
+        if (
+          activeResetTransactionCleanupRef.current.get(requestKey)?.transactionId === transactionId
+        ) {
+          activeResetTransactionCleanupRef.current.delete(requestKey);
         }
-        let fresh: CodexResetCreditsData | null;
-        try {
-          fresh = await loadCodexResetCreditDetails(row);
-        } catch (err: unknown) {
+        lockHandle?.release();
+        detachBusyUiKeyIfOwned();
+      };
+
+      activeResetTransactionCleanupRef.current.set(requestKey, {
+        transactionId,
+        cleanup: (cleanupReason) => {
+          if (transactionEnded) return;
+          if (confirmed) {
+            stopLockKeepalive();
+            if (
+              activeResetTransactionCleanupRef.current.get(requestKey)?.transactionId ===
+              transactionId
+            ) {
+              activeResetTransactionCleanupRef.current.delete(requestKey);
+            }
+            if (cleanupReason === 'connection_changed') {
+              detachBusyUiKeyIfOwned();
+            }
+            return;
+          }
+          const wasConfirming = confirmationOpen;
+          confirmationOpen = false;
+          if (wasConfirming) {
+            hideConfirmation?.();
+            recordCodexResetCreditAudit({
+              timestampIso: new Date().toISOString(),
+              accountLabel: displayName,
+              accountId: capturedAccountId,
+              authIndex: capturedAuthIndex,
+              creditId: activeAuditCreditId,
+              consumedCreditId: null,
+              redeemRequestId: activeAuditRedeemRequestId,
+              selectionMode: 'auto_fefo',
+              selectedWasEarliest: activeAuditSelectedWasEarliest,
+              outcome: 'aborted',
+              reconciliationStatus: 'not_needed',
+              gatewayResetStatus: 'skipped',
+              managerCooldownStatus: 'skipped',
+              reason: cleanupReason,
+            });
+          }
           endResetTransaction();
-          const message = err instanceof Error ? err.message : t('common.unknown_error');
-          const status =
-            typeof err === 'object' && err !== null && 'status' in err
-              ? Number((err as { status?: unknown }).status)
-              : undefined;
-          commitIfQuotaCacheCurrent(cacheGeneration, () => {
-            setCodexQuota((prev) => ({
-              ...prev,
-              [storeKey]: buildQuotaFailureState(
-                CODEX_CONFIG,
-                message,
-                Number.isFinite(status) ? status : undefined,
-                row.raw,
-                getScopedQuotaState(CODEX_CONFIG, prev, row.raw)
-              ),
-            }));
-          });
-          showNotification(
-            t('codex_quota.reset_verify_failed', { name: displayName, message }),
-            'error'
-          );
-          return;
-        }
-        if (!fresh) {
-          endResetTransaction();
-          return;
-        }
-        if (oauthEditorConnectionFingerprintRef.current !== connectionFingerprint) {
-          endResetTransaction();
-          return;
-        }
-        if (fresh.error) {
-          endResetTransaction();
-          showNotification(
-            t('codex_quota.reset_verify_failed', {
-              name: displayName,
-              message: fresh.error,
-            }),
-            'error'
-          );
-          return;
-        }
-        const verifiedCount = resolveCodexResetCreditsObservationCount(
-          fresh.availableCount,
-          fresh.credits,
-          fresh.creditsObserved
-        );
-        if (verifiedCount === null) {
-          endResetTransaction();
-          showNotification(
-            t('codex_quota.reset_verify_failed', {
-              name: displayName,
-              message: t('codex_quota.reset_credits_invalid_payload'),
-            }),
-            'error'
-          );
+        },
+      });
+
+      const commitResetCreditsObservation = (
+        targetFile: AuthFileItem,
+        data: CodexResetCreditsData,
+        resolvedCount: number
+      ) => {
+        if (!isContextCurrent() || hasCodexResetCreditsAccountMismatch(targetFile, data)) {
           return;
         }
         commitIfQuotaCacheCurrent(cacheGeneration, () => {
           setCodexQuota((prev) => {
-            const current = getScopedQuotaState(CODEX_CONFIG, prev, row.raw);
+            const current = getScopedQuotaState(CODEX_CONFIG, prev, targetFile);
             const baseState: CodexQuotaState = current ?? {
               status: 'success',
               windows: [],
-              ...buildQuotaCredentialIdentity(row.raw),
+              ...buildQuotaCredentialIdentity(targetFile),
             };
             const incoming: CodexResetCreditsMergeInput = {
-              rateLimitResetCreditsAvailableCount: verifiedCount,
+              rateLimitResetCreditsAvailableCount: resolvedCount,
               resetCreditsCountSource: 'dedicated',
-              rateLimitResetCredits: fresh.credits,
+              rateLimitResetCredits: data.credits,
               rateLimitResetCreditsError: null,
-              resetCreditsEvidenceAtMs: fresh.resetCreditsEvidenceAtMs,
-              resetCreditsCountEvidenceAtMs: fresh.resetCreditsCountEvidenceAtMs,
-              resetCreditsDetailEvidenceAtMs: fresh.creditsObserved
-                ? (fresh.resetCreditsDetailEvidenceAtMs ?? fresh.observedAtMs ?? Date.now())
+              resetCreditsEvidenceAtMs: data.resetCreditsEvidenceAtMs,
+              resetCreditsCountEvidenceAtMs: data.resetCreditsCountEvidenceAtMs,
+              resetCreditsDetailEvidenceAtMs: data.creditsObserved
+                ? (data.resetCreditsDetailEvidenceAtMs ?? data.observedAtMs ?? Date.now())
                 : null,
-              observedAtMs: fresh.observedAtMs,
+              observedAtMs: data.observedAtMs,
             };
             const merged = mergeCodexResetCreditsEvidence(baseState, incoming, {
-              isFullDetailObservation: fresh.creditsObserved,
+              isFullDetailObservation: data.creditsObserved,
             });
             return {
               ...prev,
@@ -7998,209 +8731,67 @@ function AccountsPageInner({
             };
           });
         });
-        if (row.authIndex) {
-          const authIndex = String(row.authIndex);
-          const observedAtMs =
-            fresh.resetCreditsCountEvidenceAtMs ?? fresh.observedAtMs ?? Date.now();
-          commitCredentialListRead((current) => ({
-            ...current,
-            resetCredits: new Map(current.resetCredits).set(authIndex, {
-              availableCount: verifiedCount,
-              applicableAvailableCount: null,
-              observedAtMs,
-            }),
-          }));
-        }
-        if (verifiedCount <= 0) {
-          endResetTransaction();
-          showNotification(t('codex_quota.reset_no_credits', { name: displayName }), 'info');
-          return;
-        }
-        let confirmed = false;
-        showConfirmation({
-          title: t('codex_quota.reset_confirm_title'),
-          message: t('codex_quota.reset_confirm_message', {
-            name: displayName,
-            count: verifiedCount,
-          }),
-          confirmText: t('codex_quota.reset_button', { count: verifiedCount }),
-          cancelText: t('common.cancel'),
-          variant: 'primary',
-          onCancel: endResetTransaction,
-          onConfirm: async () => {
-            if (confirmed) return;
-            confirmed = true;
-            let resetResult: unknown;
-            try {
-              resetResult = await consumeCodexRateLimitResetCredit(
-                row.raw,
-                t,
-                authFilesRequestScope
-              );
-            } catch (err: unknown) {
-              endResetTransaction();
-              const message = err instanceof Error ? err.message : t('common.unknown_error');
-              showNotification(
-                t('codex_quota.reset_failed', { name: displayName, message }),
-                'error'
-              );
-              return;
-            }
+      };
 
-            const parseCodexResetCreditOutcome = (result: unknown): string | undefined => {
-              if (!result || typeof result !== 'object') return undefined;
-              const typedResult = result as { body?: unknown; bodyText?: string };
-              if (
-                typedResult.body &&
-                typeof typedResult.body === 'object' &&
-                'code' in typedResult.body
-              ) {
-                const rawCode = (typedResult.body as { code?: unknown }).code;
-                if (typeof rawCode === 'string') {
-                  return rawCode.trim().toLowerCase();
-                }
-              }
-              if (typedResult.bodyText) {
-                try {
-                  const parsed = JSON.parse(typedResult.bodyText) as { code?: unknown };
-                  if (typeof parsed?.code === 'string') {
-                    return parsed.code.trim().toLowerCase();
-                  }
-                } catch {
-                  // ignore
-                }
-              }
-              return undefined;
+      const markResetCreditsDetailStale = (targetFile: AuthFileItem) => {
+        if (!isContextCurrent()) return;
+        commitIfQuotaCacheCurrent(cacheGeneration, () => {
+          setCodexQuota((prev) => {
+            const current = getScopedQuotaState(CODEX_CONFIG, prev, targetFile);
+            if (!current) return prev;
+            return {
+              ...prev,
+              [storeKey]: {
+                ...current,
+                resetCreditsDetailStale: true,
+              },
             };
+          });
+        });
+      };
 
-            const outcome = parseCodexResetCreditOutcome(resetResult);
-            // Fail-closed: only explicit 'reset' or 'already_redeemed' triggers the gateway reset
-            if (outcome !== 'reset' && outcome !== 'already_redeemed') {
-              endResetTransaction();
-              if (outcome === 'no_credit') {
-                if (row.authIndex) {
-                  const authIndex = String(row.authIndex);
-                  commitCredentialListRead((current) => ({
-                    ...current,
-                    resetCredits: new Map(current.resetCredits).set(authIndex, {
-                      availableCount: 0,
-                      applicableAvailableCount: null,
-                      observedAtMs: Date.now(),
-                    }),
-                  }));
-                }
-                commitIfQuotaCacheCurrent(cacheGeneration, () => {
-                  setCodexQuota((prev) => {
-                    const current = getScopedQuotaState(CODEX_CONFIG, prev, row.raw);
-                    const baseState: CodexQuotaState = current ?? {
-                      status: 'success',
-                      windows: [],
-                      ...buildQuotaCredentialIdentity(row.raw),
-                    };
-                    const nowMs = Date.now();
-                    return {
-                      ...prev,
-                      [storeKey]: {
-                        ...baseState,
-                        rateLimitResetCreditsAvailableCount: 0,
-                        resetCreditsCountSource: 'dedicated',
-                        rateLimitResetCredits: [],
-                        rateLimitResetCreditsError: null,
-                        resetCreditsEvidenceAtMs: nowMs,
-                        resetCreditsCountEvidenceAtMs: nowMs,
-                        resetCreditsDetailEvidenceAtMs: null,
-                        resetCreditsDetailStale: false,
-                      },
-                    };
-                  });
-                });
-                setQuotaSnapshotWindowsByRowKey((current) => {
-                  const windows = current.get(row.selectionKey);
-                  if (!windows) return current;
-                  const next = new Map(current);
-                  next.set(
-                    row.selectionKey,
-                    windows.map((window) => ({
-                      ...window,
-                      reset_credits_available: 0,
-                      reset_credits: undefined,
-                    }))
-                  );
-                  return next;
-                });
-                showNotification(t('codex_quota.reset_no_credits', { name: displayName }), 'error');
-              } else if (outcome === 'nothing_to_reset') {
-                showNotification(
-                  t('codex_quota.reset_nothing_to_reset', {
-                    name: displayName,
-                    defaultValue: `${displayName} 当前无需重置额度`,
-                  }),
-                  'warning'
-                );
-              } else {
-                const message =
-                  outcome ||
-                  t('codex_quota.reset_invalid_outcome', {
-                    defaultValue: '返回数据缺少有效重置状态',
-                  });
-                showNotification(
-                  t('codex_quota.reset_failed', { name: displayName, message }),
-                  'error'
-                );
-              }
-              return;
-            }
+      const resolveLiveCredentialForRevalidation = (): AuthFileItem | null => {
+        const currentFiles = filesRef.current;
+        const matched =
+          currentFiles.find(
+            (file) =>
+              getAuthFileSelectionKey(file) === row.selectionKey ||
+              (CODEX_CONFIG.getStoreKey?.(file) ?? file.name) === storeKey
+          ) ?? null;
+        if (!matched || matched.runtimeOnly) return null;
+        const liveStoreKey = CODEX_CONFIG.getStoreKey?.(matched) ?? matched.name;
+        if (liveStoreKey !== storeKey) return null;
+        const liveAuthIndex = normalizeAuthIndex(matched['auth_index'] ?? matched.authIndex);
+        if (!liveAuthIndex || liveAuthIndex !== capturedAuthIndex) return null;
+        if (isCodexChatgptAccountIdInvalid(matched)) return null;
+        const liveAccountId = resolveCodexChatgptAccountId(matched);
+        if (liveAccountId !== capturedAccountId) return null;
+        return matched;
+      };
 
-            const postMutationIsCurrent = beginAccountQuotaRequest(
-              quotaRequestVersionsRef.current,
-              requestKey
+      const applyTerminalReconciliationUiAndSummary = async (
+        targetFile: AuthFileItem,
+        reconciliation: CodexResetUnknownReconciliationResult,
+        reconcileFetch: CodexResetCreditsData | null,
+        shortCreditId: string,
+        targetCreditId: string,
+        redeemRequestId: string,
+        selectedWasEarliest: boolean | null,
+        auditOutcome: 'aborted' | 'outcome_unknown',
+        reason: string
+      ) => {
+        if (isContextCurrent()) {
+          if (reconcileFetch && !reconcileFetch.error) {
+            const nextCount = resolveCodexResetCreditsObservationCount(
+              reconcileFetch.availableCount,
+              reconcileFetch.credits,
+              reconcileFetch.creditsObserved
             );
-            // The reset mutation has happened; drop the pre-reset evidence so
-            // the UI cannot keep offering it until the refreshed quota lands.
-            commitIfQuotaCacheCurrent(cacheGeneration, () => {
-              setCodexQuota((prev) => {
-                const current = getScopedQuotaState(CODEX_CONFIG, prev, row.raw);
-                const baseState: CodexQuotaState = current ?? {
-                  status: 'success',
-                  windows: [],
-                  ...buildQuotaCredentialIdentity(row.raw),
-                };
-                const nowMs = Date.now();
-                return {
-                  ...prev,
-                  [storeKey]: {
-                    ...baseState,
-                    rateLimitResetCreditsAvailableCount: null,
-                    resetCreditsCountSource: 'summary',
-                    rateLimitResetCredits: [],
-                    rateLimitResetCreditsError: null,
-                    resetCreditsEvidenceAtMs: nowMs,
-                    resetCreditsCountEvidenceAtMs: null,
-                    resetCreditsDetailEvidenceAtMs: null,
-                    resetCreditsDetailStale: true,
-                  },
-                };
-              });
-            });
-            // Persist the mutation boundary as well: a reload or a late host
-            // response must never resurrect the pre-consumption allowance.
-            if (row.authIndex) {
-              const authIndex = String(row.authIndex);
-              const invalidatedAt = Date.now();
-              commitCredentialListRead((current) => {
-                const resetCredits = new Map(current.resetCredits);
-                resetCredits.delete(authIndex);
-                return {
-                  ...current,
-                  resetCredits,
-                  resetCreditInvalidations: new Map(current.resetCreditInvalidations).set(
-                    authIndex,
-                    invalidatedAt
-                  ),
-                };
-              });
+            if (nextCount !== null) {
+              commitResetCreditsObservation(targetFile, reconcileFetch, nextCount);
             }
-            // A consumed credit invalidates any pre-mutation dedicated reads.
+          }
+          if (reconciliation.status === 'target_redeemed') {
             beginAccountQuotaRequest(
               quotaRequestVersionsRef.current,
               `${CODEX_CONFIG.type}:reset-credits:${storeKey}`
@@ -8220,58 +8811,28 @@ function AccountsPageInner({
               );
               return next;
             });
-
-            // Flow: reset credit succeeds → one-shot quota verification →
-            // recover a CPAMP-owned disable (if any) → sync CPA runtime cooldown.
-            // No polling or background retry is used in this transaction.
-            const authIndex = normalizeAuthIndex(
-              row.raw['auth_index'] ?? row.raw.authIndex ?? row.authIndex
-            );
-            const wasDisabled = row.raw.disabled === true;
-            let gatewaySyncSuccess = !authIndex && !wasDisabled;
-            let credentialRecoverySuccess = !wasDisabled;
-
-            if (authIndex && !wasDisabled) {
-              try {
-                await authFilesApi.resetQuota(authIndex, authFilesRequestScope);
-                gatewaySyncSuccess = true;
-              } catch (resetErr) {
-                console.warn(
-                  '[Accounts] Failed to reset gateway cooldown quota after consuming reset credit:',
-                  resetErr
-                );
-                gatewaySyncSuccess = false;
-              }
-            }
-
-            const isPostMutationVerificationCurrent = () =>
-              postMutationIsCurrent() &&
-              oauthEditorConnectionFingerprintRef.current === connectionFingerprint &&
-              captureQuotaCacheGeneration() === cacheGeneration;
-
-            let quotaRefreshSuccess = false;
-            let quotaHealthy = false;
             try {
               if (backendCredentialQuota) {
-                // The host owns the persisted observation in manager-service mode,
-                // so the post-mutation verification is a host refresh: it stores
-                // the consumed count and feeds the badge from the same evidence.
-                const outcome = await refreshQuotaForRow(row, 'summary');
-                quotaRefreshSuccess =
-                  isPostMutationVerificationCurrent() && outcome.status === 'success';
+                await refreshQuotaForRow(row, 'summary');
               } else {
-                const data = await CODEX_CONFIG.fetchQuota(row.raw, t, authFilesRequestScope);
-                const healthState = CODEX_CONFIG.buildSuccessState(data, row.raw);
-                quotaHealthy =
-                  data.windows.some(
-                    (window) =>
-                      typeof window.usedPercent === 'number' && Number.isFinite(window.usedPercent)
-                  ) && isKnownHealthyCodexQuota(healthState);
-                if (isPostMutationVerificationCurrent()) {
+                const summaryData = await CODEX_SUMMARY_CONFIG.fetchQuota(
+                  targetFile,
+                  t,
+                  authFilesRequestScope
+                );
+                if (isContextCurrent()) {
                   commitIfQuotaCacheCurrent(cacheGeneration, () => {
                     setCodexQuota((prev) => {
-                      const currentState = getScopedQuotaState(CODEX_CONFIG, prev, row.raw);
-                      const nextState = CODEX_CONFIG.buildSuccessState(data, row.raw, currentState);
+                      const currentState = getScopedQuotaState(
+                        CODEX_CONFIG,
+                        prev,
+                        targetFile
+                      );
+                      const nextState = CODEX_SUMMARY_CONFIG.buildSuccessState(
+                        summaryData,
+                        targetFile,
+                        currentState
+                      );
                       return {
                         ...prev,
                         [storeKey]: nextState,
@@ -8279,96 +8840,1739 @@ function AccountsPageInner({
                     });
                   });
                 }
-                quotaRefreshSuccess = isPostMutationVerificationCurrent();
-                if (!quotaRefreshSuccess) quotaHealthy = false;
               }
-            } catch (refreshErr) {
-              console.warn(
-                '[Accounts] Failed to refresh quota after consuming reset credit:',
-                refreshErr
-              );
-              quotaRefreshSuccess = false;
+            } catch {
+              // Keep reconciled reset-credit state even if summary refresh fails.
             }
+          }
+        }
 
-            if (
-              wasDisabled &&
-              quotaRefreshSuccess &&
-              quotaHealthy &&
-              authIndex &&
-              featureAvailability.managerServiceBase &&
-              managementKey &&
-              isPostMutationVerificationCurrent()
-            ) {
+        endResetTransaction();
+        recordCodexResetCreditAudit({
+          timestampIso: new Date().toISOString(),
+          accountLabel: displayName,
+          accountId: capturedAccountId,
+          authIndex: capturedAuthIndex,
+          creditId: targetCreditId,
+          consumedCreditId: null,
+          redeemRequestId,
+          selectionMode: 'auto_fefo',
+          selectedWasEarliest,
+          outcome: auditOutcome,
+          reconciliationStatus: reconciliation.status,
+          gatewayResetStatus: 'skipped',
+          managerCooldownStatus: 'skipped',
+          reason,
+        });
+        if (isContextCurrent()) {
+          if (reconciliation.status === 'target_redeemed') {
+            showNotification(
+              t('codex_quota.reset_unknown_target_redeemed', {
+                name: displayName,
+                creditId: shortCreditId,
+              }),
+              'warning'
+            );
+          } else if (reconciliation.status === 'target_expired') {
+            showNotification(
+              t('codex_quota.reset_unknown_target_expired', {
+                name: displayName,
+                creditId: shortCreditId,
+              }),
+              'warning'
+            );
+          } else {
+            showNotification(
+              t('codex_quota.reset_unknown_target_unavailable', {
+                name: displayName,
+                creditId: shortCreditId,
+              }),
+              'warning'
+            );
+          }
+        }
+      };
+
+      const openConsumeConfirmation = ({
+        targetCredit,
+        redeemRequestId,
+        selectedWasEarliest,
+        verifiedCount,
+        verifiedNowMs,
+        isSameIntentRetry,
+        existingPendingIntent,
+      }: {
+        targetCredit: CodexConsumableResetCredit;
+        redeemRequestId: string;
+        selectedWasEarliest: boolean;
+        verifiedCount: number;
+        verifiedNowMs: number;
+        isSameIntentRetry: boolean;
+        existingPendingIntent: CodexResetPendingIntent | null;
+      }) => {
+        const activeLockHandle = lockHandle;
+        if (!activeLockHandle) {
+          endResetTransaction();
+          return;
+        }
+        const shortCreditId = formatCodexResetCreditShortId(targetCredit.id);
+        const expiryText = formatQuotaResetTimestamp(targetCredit.expiresAtMs, i18n.language);
+        const remainingText = formatResetCreditRemainingText(
+          targetCredit.expiresAtMs,
+          verifiedNowMs
+        );
+        activeLockHandle.renew();
+        activeAuditCreditId = targetCredit.id;
+        activeAuditRedeemRequestId = redeemRequestId;
+        activeAuditSelectedWasEarliest = selectedWasEarliest;
+        confirmationOpen = true;
+        stopLockKeepalive();
+        lockKeepaliveTimer = setInterval(() => {
+          if (!confirmationOpen || transactionEnded) {
+            stopLockKeepalive();
+            return;
+          }
+          activeLockHandle.renew();
+        }, 20_000);
+
+        try {
+          showConfirmation({
+            title: isSameIntentRetry
+              ? t('codex_quota.reset_pending_retry_confirm_title')
+              : t('codex_quota.reset_confirm_title'),
+            message: isSameIntentRetry
+              ? t('codex_quota.reset_pending_retry_confirm_message', {
+                  name: displayName,
+                  creditId: shortCreditId,
+                  redeemRequestId,
+                  expiry: expiryText,
+                  remaining: remainingText,
+                })
+              : t('codex_quota.reset_confirm_message', {
+                  name: displayName,
+                  count: verifiedCount,
+                  creditId: shortCreditId,
+                  expiry: expiryText,
+                  remaining: remainingText,
+                }),
+            confirmText: isSameIntentRetry
+              ? t('codex_quota.reset_pending_retry_confirm_button')
+              : t('codex_quota.reset_button', { count: verifiedCount }),
+            cancelText: t('common.cancel'),
+            variant: isSameIntentRetry ? 'danger' : 'primary',
+            onCancel: () => {
+              confirmationOpen = false;
+              stopLockKeepalive();
+              endResetTransaction();
+              recordCodexResetCreditAudit({
+                timestampIso: new Date().toISOString(),
+                accountLabel: displayName,
+                accountId: capturedAccountId,
+                authIndex: capturedAuthIndex,
+                creditId: targetCredit.id,
+                consumedCreditId: null,
+                redeemRequestId,
+                selectionMode: 'auto_fefo',
+                selectedWasEarliest,
+                outcome: 'aborted',
+                reconciliationStatus: isSameIntentRetry
+                  ? 'still_available_unverified'
+                  : 'not_needed',
+                gatewayResetStatus: 'skipped',
+                managerCooldownStatus: 'skipped',
+                reason: isSameIntentRetry ? 'user_cancelled_pending_retry' : 'user_cancelled',
+              });
+            },
+            onConfirm: async () => {
+              if (confirmed) return;
+              confirmed = true;
+              confirmationOpen = false;
+              stopLockKeepalive();
               try {
-                const recovery = await usageServiceApi.recoverQuotaCooldown(
-                  featureAvailability.managerServiceBase,
-                  managementKey,
-                  {
-                    authFileName: row.fileName,
-                    authIndex,
-                    provider: 'codex',
+                if (!isContextCurrent()) {
+                  endResetTransaction();
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'revalidation_failed',
+                    reconciliationStatus: 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: 'context_changed',
+                  });
+                  if (isMountedRef.current) {
+                    showNotification(
+                      t('codex_quota.reset_revalidation_context_changed', { name: displayName }),
+                      'warning'
+                    );
                   }
+                  return;
+                }
+
+                if (!activeLockHandle.renew()) {
+                  endResetTransaction();
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'locked',
+                    reconciliationStatus: 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: 'lock_lease_lost',
+                  });
+                  if (isContextCurrent()) {
+                    showNotification(
+                      t('codex_quota.reset_already_in_progress', { name: displayName }),
+                      'warning'
+                    );
+                  }
+                  return;
+                }
+
+                const liveFile = resolveLiveCredentialForRevalidation();
+                if (!liveFile) {
+                  endResetTransaction();
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'revalidation_failed',
+                    reconciliationStatus: 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: 'credential_identity_changed',
+                  });
+                  if (isContextCurrent()) {
+                    showNotification(
+                      t('codex_quota.reset_revalidation_identity_changed', { name: displayName }),
+                      'error'
+                    );
+                  }
+                  return;
+                }
+
+                let revalidated: CodexResetCreditsData;
+                try {
+                  revalidated = await fetchCodexResetCredits(liveFile, t, authFilesRequestScope);
+                } catch (revalErr: unknown) {
+                  endResetTransaction();
+                  const message =
+                    revalErr instanceof Error ? revalErr.message : t('common.unknown_error');
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'revalidation_failed',
+                    reconciliationStatus: 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: message,
+                  });
+                  if (isContextCurrent()) {
+                    showNotification(
+                      t('codex_quota.reset_revalidation_failed', { name: displayName, message }),
+                      'error'
+                    );
+                  }
+                  return;
+                }
+
+                if (!isContextCurrent()) {
+                  endResetTransaction();
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'revalidation_failed',
+                    reconciliationStatus: 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: 'context_changed_after_revalidation',
+                  });
+                  return;
+                }
+
+                if (revalidated.error) {
+                  endResetTransaction();
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'revalidation_failed',
+                    reconciliationStatus: 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: revalidated.error,
+                  });
+                  showNotification(
+                    t('codex_quota.reset_revalidation_failed', {
+                      name: displayName,
+                      message: revalidated.error,
+                    }),
+                    'error'
+                  );
+                  return;
+                }
+
+                const revalidatedCount = resolveCodexResetCreditsObservationCount(
+                  revalidated.availableCount,
+                  revalidated.credits,
+                  revalidated.creditsObserved
                 );
-                credentialRecoverySuccess = recovery.recovered === true;
-                if (credentialRecoverySuccess) {
+                if (revalidatedCount !== null) {
+                  commitResetCreditsObservation(liveFile, revalidated, revalidatedCount);
+                }
+
+                const revalidationSelection = selectCodexResetCreditForConsumption({
+                  isRealtime: revalidated.isRealtime === true,
+                  creditsObserved: revalidated.creditsObserved,
+                  availableCount: revalidated.availableCount,
+                  credits: revalidated.credits,
+                  rawCredits: revalidated.rawCredits,
+                  payloadAccountId: revalidated.payloadAccountId,
+                  expectedAccountId: capturedAccountId,
+                  nowMs: Date.now(),
+                  mode: 'auto_fefo',
+                  preferredCreditId: targetCredit.id,
+                });
+
+                if (!revalidationSelection.ok || !revalidationSelection.selectedCredit) {
+                  if (existingPendingIntent) {
+                    const revalNowMs = Date.now();
+                    const revalReconciliation = reconcileCodexResetUnknownOutcome({
+                      targetCreditId: targetCredit.id,
+                      targetExpiresAtMs: targetCredit.expiresAtMs,
+                      verification: revalidated,
+                      expectedAccountId: capturedAccountId,
+                      nowMs: revalNowMs,
+                    });
+                    if (isTerminalCodexResetReconciliationStatus(revalReconciliation.status)) {
+                      clearCodexResetPendingIntent(lockKey, existingPendingIntent.transactionId);
+                      await applyTerminalReconciliationUiAndSummary(
+                        liveFile,
+                        revalReconciliation,
+                        revalidated,
+                        shortCreditId,
+                        targetCredit.id,
+                        redeemRequestId,
+                        selectedWasEarliest,
+                        'aborted',
+                        'pending_intent_reconciled_before_retry'
+                      );
+                      return;
+                    }
+                    if (revalReconciliation.status === 'target_redeeming') {
+                      updateCodexResetPendingIntent(lockKey, existingPendingIntent.transactionId, {
+                        status: 'target_redeeming',
+                        updatedAtMs: revalNowMs,
+                        lastCheckedAtMs: revalNowMs,
+                        lastObservedCreditStatus: 'redeeming',
+                      });
+                      markResetCreditsDetailStale(liveFile);
+                      endResetTransaction();
+                      recordCodexResetCreditAudit({
+                        timestampIso: new Date().toISOString(),
+                        accountLabel: displayName,
+                        accountId: capturedAccountId,
+                        authIndex: capturedAuthIndex,
+                        creditId: targetCredit.id,
+                        consumedCreditId: null,
+                        redeemRequestId,
+                        selectionMode: 'auto_fefo',
+                        selectedWasEarliest,
+                        outcome: 'aborted',
+                        reconciliationStatus: 'target_redeeming',
+                        gatewayResetStatus: 'skipped',
+                        managerCooldownStatus: 'skipped',
+                        reason: 'target_redeeming',
+                      });
+                      showNotification(
+                        t('codex_quota.reset_unknown_target_redeeming', {
+                          name: displayName,
+                          creditId: shortCreditId,
+                        }),
+                        'warning'
+                      );
+                      return;
+                    }
+                    updateCodexResetPendingIntent(lockKey, existingPendingIntent.transactionId, {
+                      updatedAtMs: revalNowMs,
+                      lastCheckedAtMs: revalNowMs,
+                      lastObservedCreditStatus: getObservedCreditStatusForPendingIntent(
+                        revalReconciliation.status,
+                        revalReconciliation.matchedObservation?.status
+                      ),
+                    });
+                  }
+
+                  endResetTransaction();
+                  const revalReason =
+                    revalidationSelection.reason ?? 'selected_credit_unavailable';
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'revalidation_failed',
+                    reconciliationStatus: existingPendingIntent
+                      ? 'unresolved_unknown'
+                      : 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: revalReason,
+                  });
+                  if (revalReason === 'account_mismatch') {
+                    showNotification(
+                      t('codex_quota.reset_account_mismatch', { name: displayName }),
+                      'error'
+                    );
+                  } else if (revalReason === 'count_only_no_details') {
+                    showNotification(
+                      t('codex_quota.reset_verify_count_only', { name: displayName }),
+                      'error'
+                    );
+                  } else if (revalReason === 'all_credits_expired') {
+                    showNotification(
+                      t('codex_quota.reset_all_credits_expired', { name: displayName }),
+                      'warning'
+                    );
+                  } else if (
+                    revalReason === 'selected_credit_unavailable' ||
+                    revalReason === 'no_valid_credits'
+                  ) {
+                    showNotification(
+                      t(
+                        existingPendingIntent
+                          ? 'codex_quota.reset_pending_unknown_guard'
+                          : 'codex_quota.reset_selected_credit_unavailable',
+                        {
+                          name: displayName,
+                          creditId: shortCreditId,
+                        }
+                      ),
+                      'warning'
+                    );
+                  } else {
+                    showNotification(
+                      t('codex_quota.reset_revalidation_failed', {
+                        name: displayName,
+                        message: t('codex_quota.reset_credits_invalid_payload'),
+                      }),
+                      'error'
+                    );
+                  }
+                  return;
+                }
+
+                // Re-verify live credential right before POST in case files mutated during revalidation.
+                const liveFileForSubmit = resolveLiveCredentialForRevalidation();
+                if (!liveFileForSubmit) {
+                  endResetTransaction();
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'revalidation_failed',
+                    reconciliationStatus: 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: 'credential_identity_changed',
+                  });
+                  if (isContextCurrent()) {
+                    showNotification(
+                      t('codex_quota.reset_revalidation_identity_changed', { name: displayName }),
+                      'error'
+                    );
+                  }
+                  return;
+                }
+
+                if (!activeLockHandle.renew()) {
+                  endResetTransaction();
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'locked',
+                    reconciliationStatus: 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: 'lock_lease_lost',
+                  });
+                  if (isContextCurrent()) {
+                    showNotification(
+                      t('codex_quota.reset_already_in_progress', { name: displayName }),
+                      'warning'
+                    );
+                  }
+                  return;
+                }
+
+                // Phase 4 (Consuming): Persist write-ahead pending intent immediately before POST.
+                const consumeAttemptNowMs = Date.now();
+                recordCodexResetPendingIntent(lockKey, {
+                  transactionId,
+                  ownerId: activeLockHandle.ownerId,
+                  creditId: targetCredit.id,
+                  redeemRequestId,
+                  accountId: capturedAccountId,
+                  authIndex: capturedAuthIndex,
+                  expiresAtMs: targetCredit.expiresAtMs,
+                  status: 'in_flight',
+                  nowMs: consumeAttemptNowMs,
+                  createdAtMs: existingPendingIntent?.createdAtMs ?? consumeAttemptNowMs,
+                  lastCheckedAtMs: consumeAttemptNowMs,
+                  lastObservedCreditStatus: 'available',
+                });
+
+                const settleNonTerminalConsumeFailure = () => {
+                  if (!existingPendingIntent) {
+                    clearCodexResetPendingIntent(lockKey, transactionId);
+                    return;
+                  }
+                  const retryFailureNowMs = Date.now();
+                  updateCodexResetPendingIntent(
+                    lockKey,
+                    transactionId,
+                    {
+                      status: 'still_available_unverified',
+                      updatedAtMs: retryFailureNowMs,
+                      lastCheckedAtMs: retryFailureNowMs,
+                      lastObservedCreditStatus: 'available',
+                    },
+                    {
+                      ownerId: activeLockHandle.ownerId,
+                      creditId: targetCredit.id,
+                      redeemRequestId,
+                      accountId: capturedAccountId,
+                      authIndex: capturedAuthIndex,
+                      expiresAtMs: targetCredit.expiresAtMs,
+                      status: 'still_available_unverified',
+                      createdAtMs: existingPendingIntent.createdAtMs,
+                      lastCheckedAtMs: retryFailureNowMs,
+                      lastObservedCreditStatus: 'available',
+                    }
+                  );
+                };
+
+                let consumeResult: ConsumeCodexResetCreditResult;
+                try {
+                  consumeResult = await consumeCodexRateLimitResetCredit(
+                    liveFileForSubmit,
+                    {
+                      creditId: targetCredit.id,
+                      redeemRequestId,
+                    },
+                    t,
+                    authFilesRequestScope
+                  );
+                } catch (err: unknown) {
+                  settleNonTerminalConsumeFailure();
+                  endResetTransaction();
+                  const message = err instanceof Error ? err.message : t('common.unknown_error');
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'rejected',
+                    reconciliationStatus: existingPendingIntent
+                      ? 'still_available_unverified'
+                      : 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: message,
+                  });
+                  if (isContextCurrent()) {
+                    showNotification(
+                      t('codex_quota.reset_failed', { name: displayName, message }),
+                      'error'
+                    );
+                  }
+                  return;
+                }
+
+                // Phase 5 (Reconciling): Update/clear persisted pending intent (ownership-checked)
+                // BEFORE any UI context currency checks.
+                const outcome = consumeResult.outcome;
+                if (outcome === 'nothing_to_reset') {
+                  clearCodexResetPendingIntent(lockKey, transactionId);
+                  endResetTransaction();
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: consumeResult.consumedCreditId ?? null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome,
+                    reconciliationStatus: 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                  });
+                  if (isContextCurrent()) {
+                    showNotification(
+                      t('codex_quota.reset_nothing_to_reset', {
+                        name: displayName,
+                        defaultValue: `${displayName} 当前无需重置额度`,
+                      }),
+                      'warning'
+                    );
+                  }
+                  return;
+                }
+
+                if (outcome === 'no_credit') {
+                  clearCodexResetPendingIntent(lockKey, transactionId);
+                  let convergedCount: number | null = null;
+                  let refreshSucceeded = false;
+                  if (isContextCurrent()) {
+                    // Target credit_id is unavailable; other credits on the account may still exist.
+                    // Never blindly force availableCount=0; mark detail stale and converge read-only.
+                    markResetCreditsDetailStale(liveFileForSubmit);
+                    beginAccountQuotaRequest(
+                      quotaRequestVersionsRef.current,
+                      `${CODEX_CONFIG.type}:reset-credits:${storeKey}`
+                    );
+                    codexResetCreditDetailRequestsRef.current.delete(storeKey);
+
+                    try {
+                      const refreshed = await fetchCodexResetCredits(
+                        liveFileForSubmit,
+                        t,
+                        authFilesRequestScope
+                      );
+                      if (!refreshed.error) {
+                        const nextCount = resolveCodexResetCreditsObservationCount(
+                          refreshed.availableCount,
+                          refreshed.credits,
+                          refreshed.creditsObserved
+                        );
+                        if (nextCount !== null) {
+                          convergedCount = nextCount;
+                          refreshSucceeded = true;
+                          if (isContextCurrent()) {
+                            commitResetCreditsObservation(liveFileForSubmit, refreshed, nextCount);
+                            if (nextCount === 0) {
+                              setQuotaSnapshotWindowsByRowKey((current) => {
+                                const windows = current.get(row.selectionKey);
+                                if (!windows) return current;
+                                const next = new Map(current);
+                                next.set(
+                                  row.selectionKey,
+                                  windows.map((window) => ({
+                                    ...window,
+                                    reset_credits_available: 0,
+                                    reset_credits: undefined,
+                                  }))
+                                );
+                                return next;
+                              });
+                            } else {
+                              setQuotaSnapshotWindowsByRowKey((current) => {
+                                const windows = current.get(row.selectionKey);
+                                if (!windows) return current;
+                                const next = new Map(current);
+                                next.set(
+                                  row.selectionKey,
+                                  windows.map((window) => ({
+                                    ...window,
+                                    reset_credits_available: undefined,
+                                    reset_credits: undefined,
+                                  }))
+                                );
+                                return next;
+                              });
+                            }
+                          }
+                        }
+                      }
+                    } catch {
+                      refreshSucceeded = false;
+                    }
+                  }
+
+                  endResetTransaction();
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'no_credit',
+                    reconciliationStatus: refreshSucceeded ? 'not_needed' : 'failed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                  });
+                  if (isContextCurrent()) {
+                    if (convergedCount === 0) {
+                      showNotification(
+                        t('codex_quota.reset_no_credits', { name: displayName }),
+                        'error'
+                      );
+                    } else {
+                      showNotification(
+                        t('codex_quota.reset_selected_credit_unavailable', {
+                          name: displayName,
+                          creditId: shortCreditId,
+                        }),
+                        'warning'
+                      );
+                    }
+                  }
+                  return;
+                }
+
+                if (outcome === 'unsupported_credit_id') {
+                  settleNonTerminalConsumeFailure();
+                  endResetTransaction();
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'unsupported_credit_id',
+                    reconciliationStatus: existingPendingIntent
+                      ? 'still_available_unverified'
+                      : 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: consumeResult.errorMessage ?? 'unsupported_credit_id',
+                  });
+                  if (isContextCurrent()) {
+                    showNotification(
+                      t('codex_quota.reset_unsupported_credit_id', { name: displayName }),
+                      'error'
+                    );
+                  }
+                  return;
+                }
+
+                if (outcome === 'rejected') {
+                  settleNonTerminalConsumeFailure();
+                  endResetTransaction();
+                  const message = consumeResult.errorMessage || t('common.unknown_error');
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'rejected',
+                    reconciliationStatus: existingPendingIntent
+                      ? 'still_available_unverified'
+                      : 'not_needed',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: message,
+                  });
+                  if (isContextCurrent()) {
+                    showNotification(
+                      t('codex_quota.reset_failed', { name: displayName, message }),
+                      'error'
+                    );
+                  }
+                  return;
+                }
+
+                if (outcome === 'outcome_unknown') {
+                  // Record outcome_unknown immediately while running read-only GET reconciliation.
+                  const unknownSettledAtMs = Date.now();
+                  updateCodexResetPendingIntent(
+                    lockKey,
+                    transactionId,
+                    {
+                      status: 'outcome_unknown',
+                      updatedAtMs: unknownSettledAtMs,
+                    },
+                    {
+                      ownerId: activeLockHandle.ownerId,
+                      creditId: targetCredit.id,
+                      redeemRequestId,
+                      accountId: capturedAccountId,
+                      authIndex: capturedAuthIndex,
+                      expiresAtMs: targetCredit.expiresAtMs,
+                      status: 'outcome_unknown',
+                      createdAtMs: existingPendingIntent?.createdAtMs ?? consumeAttemptNowMs,
+                      lastCheckedAtMs: unknownSettledAtMs,
+                    }
+                  );
+
+                  // Never auto-retry POST and never auto-clear CPA/Manager cooldowns.
+                  let reconcileFetch: CodexResetCreditsData | null = null;
                   try {
-                    await authFilesApi.resetQuota(authIndex, authFilesRequestScope);
+                    reconcileFetch = await fetchCodexResetCredits(
+                      liveFileForSubmit,
+                      t,
+                      authFilesRequestScope
+                    );
+                  } catch {
+                    reconcileFetch = null;
+                  }
+
+                  const reconcileNowMs = Date.now();
+                  const reconciliation = reconcileCodexResetUnknownOutcome({
+                    targetCreditId: targetCredit.id,
+                    targetExpiresAtMs: targetCredit.expiresAtMs,
+                    verification: reconcileFetch,
+                    expectedAccountId: capturedAccountId,
+                    nowMs: reconcileNowMs,
+                  });
+                  const detailMessage =
+                    consumeResult.code ||
+                    consumeResult.errorMessage ||
+                    t('codex_quota.reset_invalid_outcome');
+
+                  if (isTerminalCodexResetReconciliationStatus(reconciliation.status)) {
+                    clearCodexResetPendingIntent(lockKey, transactionId);
+                    await applyTerminalReconciliationUiAndSummary(
+                      liveFileForSubmit,
+                      reconciliation,
+                      reconcileFetch,
+                      shortCreditId,
+                      targetCredit.id,
+                      redeemRequestId,
+                      selectedWasEarliest,
+                      'outcome_unknown',
+                      detailMessage
+                    );
+                    return;
+                  }
+
+                  if (reconciliation.status === 'still_available_unverified') {
+                    updateCodexResetPendingIntent(
+                      lockKey,
+                      transactionId,
+                      {
+                        status: 'still_available_unverified',
+                        updatedAtMs: reconcileNowMs,
+                        lastCheckedAtMs: reconcileNowMs,
+                        lastObservedCreditStatus: 'available',
+                      },
+                      {
+                        ownerId: activeLockHandle.ownerId,
+                        creditId: targetCredit.id,
+                        redeemRequestId,
+                        accountId: capturedAccountId,
+                        authIndex: capturedAuthIndex,
+                        expiresAtMs: targetCredit.expiresAtMs,
+                        status: 'still_available_unverified',
+                        createdAtMs: existingPendingIntent?.createdAtMs ?? consumeAttemptNowMs,
+                        lastCheckedAtMs: reconcileNowMs,
+                        lastObservedCreditStatus: 'available',
+                      }
+                    );
+                    if (isContextCurrent() && reconcileFetch) {
+                      const nextCount = resolveCodexResetCreditsObservationCount(
+                        reconcileFetch.availableCount,
+                        reconcileFetch.credits,
+                        reconcileFetch.creditsObserved
+                      );
+                      if (nextCount !== null) {
+                        commitResetCreditsObservation(liveFileForSubmit, reconcileFetch, nextCount);
+                      }
+                    }
+                    endResetTransaction();
+                    recordCodexResetCreditAudit({
+                      timestampIso: new Date().toISOString(),
+                      accountLabel: displayName,
+                      accountId: capturedAccountId,
+                      authIndex: capturedAuthIndex,
+                      creditId: targetCredit.id,
+                      consumedCreditId: null,
+                      redeemRequestId,
+                      selectionMode: 'auto_fefo',
+                      selectedWasEarliest,
+                      outcome: 'outcome_unknown',
+                      reconciliationStatus: 'still_available_unverified',
+                      gatewayResetStatus: 'skipped',
+                      managerCooldownStatus: 'skipped',
+                      reason: detailMessage,
+                    });
+                    if (isContextCurrent()) {
+                      showNotification(
+                        t('codex_quota.reset_unknown_still_available_unverified', {
+                          name: displayName,
+                          creditId: shortCreditId,
+                          message: detailMessage,
+                        }),
+                        'warning'
+                      );
+                    }
+                    return;
+                  }
+
+                  if (reconciliation.status === 'target_redeeming') {
+                    updateCodexResetPendingIntent(
+                      lockKey,
+                      transactionId,
+                      {
+                        status: 'target_redeeming',
+                        updatedAtMs: reconcileNowMs,
+                        lastCheckedAtMs: reconcileNowMs,
+                        lastObservedCreditStatus: 'redeeming',
+                      },
+                      {
+                        ownerId: activeLockHandle.ownerId,
+                        creditId: targetCredit.id,
+                        redeemRequestId,
+                        accountId: capturedAccountId,
+                        authIndex: capturedAuthIndex,
+                        expiresAtMs: targetCredit.expiresAtMs,
+                        status: 'target_redeeming',
+                        createdAtMs: existingPendingIntent?.createdAtMs ?? consumeAttemptNowMs,
+                        lastCheckedAtMs: reconcileNowMs,
+                        lastObservedCreditStatus: 'redeeming',
+                      }
+                    );
+                    markResetCreditsDetailStale(liveFileForSubmit);
+                    endResetTransaction();
+                    recordCodexResetCreditAudit({
+                      timestampIso: new Date().toISOString(),
+                      accountLabel: displayName,
+                      accountId: capturedAccountId,
+                      authIndex: capturedAuthIndex,
+                      creditId: targetCredit.id,
+                      consumedCreditId: null,
+                      redeemRequestId,
+                      selectionMode: 'auto_fefo',
+                      selectedWasEarliest,
+                      outcome: 'outcome_unknown',
+                      reconciliationStatus: 'target_redeeming',
+                      gatewayResetStatus: 'skipped',
+                      managerCooldownStatus: 'skipped',
+                      reason: detailMessage,
+                    });
+                    if (isContextCurrent()) {
+                      showNotification(
+                        t('codex_quota.reset_unknown_target_redeeming', {
+                          name: displayName,
+                          creditId: shortCreditId,
+                        }),
+                        'warning'
+                      );
+                    }
+                    return;
+                  }
+
+                  // unresolved_unknown: mark detail stale and preserve pending intent guard.
+                  const unresolvedObservedStatus = getObservedCreditStatusForPendingIntent(
+                    'unresolved_unknown',
+                    reconciliation.matchedObservation?.status
+                  );
+                  updateCodexResetPendingIntent(
+                    lockKey,
+                    transactionId,
+                    {
+                      status: 'outcome_unknown',
+                      updatedAtMs: reconcileNowMs,
+                      lastCheckedAtMs: reconcileNowMs,
+                      lastObservedCreditStatus: unresolvedObservedStatus,
+                    },
+                    {
+                      ownerId: activeLockHandle.ownerId,
+                      creditId: targetCredit.id,
+                      redeemRequestId,
+                      accountId: capturedAccountId,
+                      authIndex: capturedAuthIndex,
+                      expiresAtMs: targetCredit.expiresAtMs,
+                      status: 'outcome_unknown',
+                      createdAtMs: existingPendingIntent?.createdAtMs ?? consumeAttemptNowMs,
+                      lastCheckedAtMs: reconcileNowMs,
+                      lastObservedCreditStatus: unresolvedObservedStatus,
+                    }
+                  );
+                  markResetCreditsDetailStale(liveFileForSubmit);
+                  endResetTransaction();
+                  recordCodexResetCreditAudit({
+                    timestampIso: new Date().toISOString(),
+                    accountLabel: displayName,
+                    accountId: capturedAccountId,
+                    authIndex: capturedAuthIndex,
+                    creditId: targetCredit.id,
+                    consumedCreditId: null,
+                    redeemRequestId,
+                    selectionMode: 'auto_fefo',
+                    selectedWasEarliest,
+                    outcome: 'outcome_unknown',
+                    reconciliationStatus: 'unresolved_unknown',
+                    gatewayResetStatus: 'skipped',
+                    managerCooldownStatus: 'skipped',
+                    reason: consumeResult.code || consumeResult.errorMessage || 'unresolved_unknown',
+                  });
+                  if (isContextCurrent()) {
+                    showNotification(
+                      t('codex_quota.reset_unknown_unresolved', {
+                        name: displayName,
+                        creditId: shortCreditId,
+                      }),
+                      'warning'
+                    );
+                  }
+                  return;
+                }
+
+                // Explicit 'reset' or 'already_redeemed': clear pending intent (ownership-checked)
+                // BEFORE checking UI context currency, then run UI-scoped post-mutation recovery.
+                clearCodexResetPendingIntent(lockKey, transactionId);
+                const contextCurrentAtSettle = isContextCurrent();
+                const postMutationIsCurrent = contextCurrentAtSettle
+                  ? beginAccountQuotaRequest(quotaRequestVersionsRef.current, requestKey)
+                  : () => false;
+                if (contextCurrentAtSettle) {
+                  commitIfQuotaCacheCurrent(cacheGeneration, () => {
+                    setCodexQuota((prev) => {
+                      const current = getScopedQuotaState(CODEX_CONFIG, prev, liveFileForSubmit);
+                      const baseState: CodexQuotaState = current ?? {
+                        status: 'success',
+                        windows: [],
+                        ...buildQuotaCredentialIdentity(liveFileForSubmit),
+                      };
+                      const nowMs = Date.now();
+                      return {
+                        ...prev,
+                        [storeKey]: {
+                          ...baseState,
+                          rateLimitResetCreditsAvailableCount: null,
+                          resetCreditsCountSource: 'summary',
+                          rateLimitResetCredits: [],
+                          rateLimitResetCreditsError: null,
+                          resetCreditsEvidenceAtMs: nowMs,
+                          resetCreditsCountEvidenceAtMs: null,
+                          resetCreditsDetailEvidenceAtMs: null,
+                          resetCreditsDetailStale: true,
+                        },
+                      };
+                    });
+                  });
+                  beginAccountQuotaRequest(
+                    quotaRequestVersionsRef.current,
+                    `${CODEX_CONFIG.type}:reset-credits:${storeKey}`
+                  );
+                  codexResetCreditDetailRequestsRef.current.delete(storeKey);
+                  setQuotaSnapshotWindowsByRowKey((current) => {
+                    const windows = current.get(row.selectionKey);
+                    if (!windows) return current;
+                    const next = new Map(current);
+                    next.set(
+                      row.selectionKey,
+                      windows.map((window) => ({
+                        ...window,
+                        reset_credits_available: undefined,
+                        reset_credits: undefined,
+                      }))
+                    );
+                    return next;
+                  });
+                }
+
+                const wasDisabled = liveFileForSubmit.disabled === true;
+                let gatewaySyncSuccess = !capturedAuthIndex && !wasDisabled;
+                let credentialRecoverySuccess = !wasDisabled;
+                let gatewayResetStatus: 'skipped' | 'success' | 'failed' = 'skipped';
+                let managerCooldownStatus: 'skipped' | 'success' | 'failed' = 'skipped';
+
+                if (capturedAuthIndex && !wasDisabled) {
+                  try {
+                    await authFilesApi.resetQuota(capturedAuthIndex, authFilesRequestScope);
                     gatewaySyncSuccess = true;
+                    gatewayResetStatus = 'success';
                   } catch (resetErr) {
                     console.warn(
-                      '[Accounts] Failed to reset gateway cooldown after recovering CPAMP quota disable:',
+                      '[Accounts] Failed to reset gateway cooldown quota after consuming reset credit:',
                       resetErr
                     );
                     gatewaySyncSuccess = false;
+                    gatewayResetStatus = 'failed';
                   }
-                  await Promise.allSettled([loadFiles(), loadQuotaCooldowns()]);
                 }
-              } catch (recoverErr) {
-                console.warn(
-                  '[Accounts] Failed to recover CPAMP-owned quota cooldown after consuming reset credit:',
-                  recoverErr
-                );
-                credentialRecoverySuccess = false;
+
+                const isPostMutationVerificationCurrent = () =>
+                  isContextCurrent() && postMutationIsCurrent();
+
+                let quotaRefreshSuccess = false;
+                let quotaHealthy = false;
+                if (isPostMutationVerificationCurrent()) {
+                  try {
+                    const data = await CODEX_CONFIG.fetchQuota(
+                      liveFileForSubmit,
+                      t,
+                      authFilesRequestScope
+                    );
+                    const healthState = CODEX_CONFIG.buildSuccessState(data, liveFileForSubmit);
+                    quotaHealthy =
+                      data.windows.some(
+                        (window) =>
+                          typeof window.usedPercent === 'number' &&
+                          Number.isFinite(window.usedPercent)
+                      ) && isKnownHealthyCodexQuota(healthState);
+                    if (isPostMutationVerificationCurrent()) {
+                      commitIfQuotaCacheCurrent(cacheGeneration, () => {
+                        setCodexQuota((prev) => {
+                          const currentState = getScopedQuotaState(
+                            CODEX_CONFIG,
+                            prev,
+                            liveFileForSubmit
+                          );
+                          const nextState = CODEX_CONFIG.buildSuccessState(
+                            data,
+                            liveFileForSubmit,
+                            currentState
+                          );
+                          return {
+                            ...prev,
+                            [storeKey]: nextState,
+                          };
+                        });
+                      });
+                    }
+                    quotaRefreshSuccess = isPostMutationVerificationCurrent();
+                    if (!quotaRefreshSuccess) quotaHealthy = false;
+                  } catch (refreshErr) {
+                    console.warn(
+                      '[Accounts] Failed to refresh quota after consuming reset credit:',
+                      refreshErr
+                    );
+                    quotaRefreshSuccess = false;
+                  }
+                }
+
+                if (
+                  wasDisabled &&
+                  quotaRefreshSuccess &&
+                  quotaHealthy &&
+                  capturedAuthIndex &&
+                  featureAvailability.managerServiceBase &&
+                  managementKey &&
+                  isPostMutationVerificationCurrent()
+                ) {
+                  try {
+                    const recovery = await usageServiceApi.recoverQuotaCooldown(
+                      featureAvailability.managerServiceBase,
+                      managementKey,
+                      {
+                        authFileName: liveFileForSubmit.name,
+                        authIndex: capturedAuthIndex,
+                        provider: 'codex',
+                      }
+                    );
+                    credentialRecoverySuccess = recovery.recovered === true;
+                    managerCooldownStatus = credentialRecoverySuccess ? 'success' : 'failed';
+                    if (credentialRecoverySuccess) {
+                      try {
+                        await authFilesApi.resetQuota(capturedAuthIndex, authFilesRequestScope);
+                        gatewaySyncSuccess = true;
+                        gatewayResetStatus = 'success';
+                      } catch (resetErr) {
+                        console.warn(
+                          '[Accounts] Failed to reset gateway cooldown after recovering CPAMP quota disable:',
+                          resetErr
+                        );
+                        gatewaySyncSuccess = false;
+                        gatewayResetStatus = 'failed';
+                      }
+                      if (isPostMutationVerificationCurrent()) {
+                        await Promise.allSettled([loadFiles(), loadQuotaCooldowns()]);
+                      }
+                    }
+                  } catch (recoverErr) {
+                    console.warn(
+                      '[Accounts] Failed to recover CPAMP-owned quota cooldown after consuming reset credit:',
+                      recoverErr
+                    );
+                    credentialRecoverySuccess = false;
+                    managerCooldownStatus = 'failed';
+                  }
+                }
+
+                endResetTransaction();
+
+                recordCodexResetCreditAudit({
+                  timestampIso: new Date().toISOString(),
+                  accountLabel: displayName,
+                  accountId: capturedAccountId,
+                  authIndex: capturedAuthIndex,
+                  creditId: targetCredit.id,
+                  consumedCreditId: consumeResult.consumedCreditId ?? null,
+                  redeemRequestId,
+                  selectionMode: 'auto_fefo',
+                  selectedWasEarliest,
+                  outcome,
+                  reconciliationStatus: 'not_needed',
+                  gatewayResetStatus,
+                  managerCooldownStatus,
+                  reason: consumeResult.consumedCreditMismatch ? 'consumed_credit_mismatch' : null,
+                });
+
+                if (isContextCurrent()) {
+                  invalidateCodexCredentialStatusForSelectionKeys([row.selectionKey], {
+                    supersedeAuthenticationActionEvidence: true,
+                    supersedeQuotaActionEvidence: quotaRefreshSuccess,
+                    supersedeCooldownEvidence: wasDisabled
+                      ? credentialRecoverySuccess
+                      : gatewaySyncSuccess,
+                  });
+
+                  if (consumeResult.consumedCreditMismatch) {
+                    showNotification(
+                      t('codex_quota.reset_consumed_credit_mismatch', {
+                        name: displayName,
+                        requestedCreditId: shortCreditId,
+                        consumedCreditId: formatCodexResetCreditShortId(
+                          consumeResult.consumedCreditId
+                        ),
+                      }),
+                      'warning'
+                    );
+                  } else if (
+                    gatewaySyncSuccess &&
+                    quotaRefreshSuccess &&
+                    credentialRecoverySuccess
+                  ) {
+                    showNotification(
+                      t('codex_quota.reset_success', { name: displayName }),
+                      'success'
+                    );
+                  } else if (!gatewaySyncSuccess && credentialRecoverySuccess) {
+                    showNotification(
+                      t('codex_quota.reset_gateway_failed', {
+                        name: displayName,
+                        defaultValue: `${displayName} 已完成重置，但同步网关冷却失败，请稍后重试或手动刷新网关。`,
+                      }),
+                      'warning'
+                    );
+                  } else {
+                    showNotification(
+                      t('codex_quota.reset_partial_success', { name: displayName }),
+                      'warning'
+                    );
+                  }
+                }
+              } finally {
+                endResetTransaction();
               }
+            },
+          });
+        } catch (confirmErr) {
+          confirmationOpen = false;
+          throw confirmErr;
+        }
+      };
+
+      const runResetTransaction = async () => {
+        try {
+          const acquiredHandle = await acquireCodexResetCreditLocks(lockKeys, {
+            transactionId,
+          });
+          if (transactionEnded || !isContextCurrent()) {
+            if (acquiredHandle.acquired) {
+              acquiredHandle.release();
+            }
+            endResetTransaction();
+            return;
+          }
+          if (!acquiredHandle.acquired) {
+            endResetTransaction();
+            recordCodexResetCreditAudit({
+              timestampIso: new Date().toISOString(),
+              accountLabel: displayName,
+              accountId: capturedAccountId,
+              authIndex: capturedAuthIndex,
+              creditId: null,
+              consumedCreditId: null,
+              redeemRequestId: null,
+              selectionMode: 'auto_fefo',
+              selectedWasEarliest: null,
+              outcome: 'locked',
+              reconciliationStatus: 'not_needed',
+              gatewayResetStatus: 'skipped',
+              managerCooldownStatus: 'skipped',
+              reason: acquiredHandle.reason ?? 'account_lock_active',
+            });
+            showNotification(
+              t('codex_quota.reset_already_in_progress', { name: displayName }),
+              'info'
+            );
+            return;
+          }
+          lockHandle = acquiredHandle;
+
+          const pendingIntent = getCodexResetPendingIntent(lockKey);
+          if (pendingIntent) {
+            const shortPendingCreditId = formatCodexResetCreditShortId(pendingIntent.creditId);
+            beginAccountQuotaRequest(
+              quotaRequestVersionsRef.current,
+              `${CODEX_CONFIG.type}:reset-credits:${storeKey}`
+            );
+            codexResetCreditDetailRequestsRef.current.delete(storeKey);
+
+            let reconcileFetch: CodexResetCreditsData | null = null;
+            try {
+              reconcileFetch = await loadCodexResetCreditDetails(row);
+            } catch {
+              reconcileFetch = null;
+            }
+            if (!isContextCurrent()) {
+              endResetTransaction();
+              return;
             }
 
-            endResetTransaction();
-
-            invalidateCodexCredentialStatusForSelectionKeys([row.selectionKey], {
-              supersedeAuthenticationActionEvidence: true,
-              supersedeQuotaActionEvidence: quotaRefreshSuccess,
-              supersedeCooldownEvidence: wasDisabled
-                ? credentialRecoverySuccess
-                : gatewaySyncSuccess,
+            const reconcileNowMs = Date.now();
+            const reconciliation = reconcileCodexResetUnknownOutcome({
+              targetCreditId: pendingIntent.creditId,
+              targetExpiresAtMs: pendingIntent.expiresAtMs,
+              verification: reconcileFetch,
+              expectedAccountId: capturedAccountId,
+              nowMs: reconcileNowMs,
             });
 
-            if (gatewaySyncSuccess && quotaRefreshSuccess && credentialRecoverySuccess) {
-              showNotification(t('codex_quota.reset_success', { name: displayName }), 'success');
-            } else if (!gatewaySyncSuccess && credentialRecoverySuccess) {
+            if (isTerminalCodexResetReconciliationStatus(reconciliation.status)) {
+              clearCodexResetPendingIntent(lockKey, pendingIntent.transactionId);
+              await applyTerminalReconciliationUiAndSummary(
+                row.raw,
+                reconciliation,
+                reconcileFetch,
+                shortPendingCreditId,
+                pendingIntent.creditId,
+                pendingIntent.redeemRequestId,
+                null,
+                'aborted',
+                'pending_intent_reconciled_terminal'
+              );
+              return;
+            }
+
+            if (reconciliation.status === 'target_redeeming') {
+              updateCodexResetPendingIntent(lockKey, pendingIntent.transactionId, {
+                status: 'target_redeeming',
+                updatedAtMs: reconcileNowMs,
+                lastCheckedAtMs: reconcileNowMs,
+                lastObservedCreditStatus: 'redeeming',
+              });
+              markResetCreditsDetailStale(row.raw);
+              endResetTransaction();
+              recordCodexResetCreditAudit({
+                timestampIso: new Date().toISOString(),
+                accountLabel: displayName,
+                accountId: capturedAccountId,
+                authIndex: capturedAuthIndex,
+                creditId: pendingIntent.creditId,
+                consumedCreditId: null,
+                redeemRequestId: pendingIntent.redeemRequestId,
+                selectionMode: 'auto_fefo',
+                selectedWasEarliest: null,
+                outcome: 'aborted',
+                reconciliationStatus: 'target_redeeming',
+                gatewayResetStatus: 'skipped',
+                managerCooldownStatus: 'skipped',
+                reason: 'target_redeeming',
+              });
               showNotification(
-                t('codex_quota.reset_gateway_failed', {
+                t('codex_quota.reset_unknown_target_redeeming', {
                   name: displayName,
-                  defaultValue: `${displayName} 已完成重置，但同步网关冷却失败，请稍后重试或手动刷新网关。`,
+                  creditId: shortPendingCreditId,
                 }),
                 'warning'
               );
-            } else {
+              return;
+            }
+
+            if (reconciliation.status === 'still_available_unverified') {
+              const matchedTarget =
+                reconciliation.remainingCandidates.find(
+                  (candidate) => candidate.id === pendingIntent.creditId
+                ) ?? null;
+              if (matchedTarget) {
+                updateCodexResetPendingIntent(lockKey, pendingIntent.transactionId, {
+                  status: 'still_available_unverified',
+                  updatedAtMs: reconcileNowMs,
+                  lastCheckedAtMs: reconcileNowMs,
+                  lastObservedCreditStatus: 'available',
+                });
+                const verifiedRetryCount =
+                  (reconcileFetch
+                    ? resolveCodexResetCreditsObservationCount(
+                        reconcileFetch.availableCount,
+                        reconcileFetch.credits,
+                        reconcileFetch.creditsObserved
+                      )
+                    : null) ?? reconciliation.remainingCandidates.length;
+                const isListTruncated =
+                  typeof reconcileFetch?.availableCount === 'number' &&
+                  Number.isFinite(reconcileFetch.availableCount) &&
+                  reconcileFetch.availableCount > reconciliation.remainingCandidates.length;
+                const selectedWasEarliest =
+                  !isListTruncated &&
+                  reconciliation.remainingCandidates[0]?.id === matchedTarget.id;
+                openConsumeConfirmation({
+                  targetCredit: matchedTarget,
+                  redeemRequestId: pendingIntent.redeemRequestId,
+                  selectedWasEarliest,
+                  verifiedCount: verifiedRetryCount,
+                  verifiedNowMs: reconcileNowMs,
+                  isSameIntentRetry: true,
+                  existingPendingIntent: pendingIntent,
+                });
+                return;
+              }
+            }
+
+            updateCodexResetPendingIntent(lockKey, pendingIntent.transactionId, {
+              updatedAtMs: reconcileNowMs,
+              lastCheckedAtMs: reconcileNowMs,
+              lastObservedCreditStatus: getObservedCreditStatusForPendingIntent(
+                'unresolved_unknown',
+                reconciliation.matchedObservation?.status
+              ),
+            });
+            endResetTransaction();
+            recordCodexResetCreditAudit({
+              timestampIso: new Date().toISOString(),
+              accountLabel: displayName,
+              accountId: capturedAccountId,
+              authIndex: capturedAuthIndex,
+              creditId: pendingIntent.creditId,
+              consumedCreditId: null,
+              redeemRequestId: pendingIntent.redeemRequestId,
+              selectionMode: 'auto_fefo',
+              selectedWasEarliest: null,
+              outcome: 'aborted',
+              reconciliationStatus: 'unresolved_unknown',
+              gatewayResetStatus: 'skipped',
+              managerCooldownStatus: 'skipped',
+              reason: reconcileFetch?.error || 'pending_unknown_outcome_guard',
+            });
+            showNotification(
+              t('codex_quota.reset_pending_unknown_guard', {
+                name: displayName,
+                creditId: shortPendingCreditId,
+              }),
+              'warning'
+            );
+            return;
+          }
+
+          // Phase 1 (Verifying): A pending dedicated read can be reused only when
+          // no quota refresh has started since it was issued.
+          const inFlight = codexResetCreditDetailRequestsRef.current.get(storeKey);
+          const quotaGeneration = quotaRequestVersionsRef.current.get(requestKey) ?? 0;
+          if (inFlight?.isCurrent() && inFlight.quotaGenerationAtStart !== quotaGeneration) {
+            beginAccountQuotaRequest(
+              quotaRequestVersionsRef.current,
+              `${CODEX_CONFIG.type}:reset-credits:${storeKey}`
+            );
+            codexResetCreditDetailRequestsRef.current.delete(storeKey);
+          }
+          let fresh: CodexResetCreditsData | null;
+          try {
+            fresh = await loadCodexResetCreditDetails(row);
+          } catch (err: unknown) {
+            endResetTransaction();
+            const message = err instanceof Error ? err.message : t('common.unknown_error');
+            const status =
+              typeof err === 'object' && err !== null && 'status' in err
+                ? Number(err.status)
+                : undefined;
+            if (isContextCurrent()) {
+              commitIfQuotaCacheCurrent(cacheGeneration, () => {
+                setCodexQuota((prev) => ({
+                  ...prev,
+                  [storeKey]: buildQuotaFailureState(
+                    CODEX_CONFIG,
+                    message,
+                    Number.isFinite(status) ? status : undefined,
+                    row.raw,
+                    getScopedQuotaState(CODEX_CONFIG, prev, row.raw)
+                  ),
+                }));
+              });
+            }
+            recordCodexResetCreditAudit({
+              timestampIso: new Date().toISOString(),
+              accountLabel: displayName,
+              accountId: capturedAccountId,
+              authIndex: capturedAuthIndex,
+              creditId: null,
+              consumedCreditId: null,
+              redeemRequestId: null,
+              selectionMode: 'auto_fefo',
+              selectedWasEarliest: null,
+              outcome: 'verification_failed',
+              reconciliationStatus: 'not_needed',
+              gatewayResetStatus: 'skipped',
+              managerCooldownStatus: 'skipped',
+              reason: message,
+            });
+            if (isContextCurrent()) {
               showNotification(
-                t('codex_quota.reset_partial_success', { name: displayName }),
-                'warning'
+                t('codex_quota.reset_verify_failed', { name: displayName, message }),
+                'error'
               );
             }
-          },
-        });
+            return;
+          }
+          if (!fresh || !isContextCurrent()) {
+            endResetTransaction();
+            return;
+          }
+          if (fresh.error) {
+            endResetTransaction();
+            recordCodexResetCreditAudit({
+              timestampIso: new Date().toISOString(),
+              accountLabel: displayName,
+              accountId: capturedAccountId,
+              authIndex: capturedAuthIndex,
+              creditId: null,
+              consumedCreditId: null,
+              redeemRequestId: null,
+              selectionMode: 'auto_fefo',
+              selectedWasEarliest: null,
+              outcome: 'verification_failed',
+              reconciliationStatus: 'not_needed',
+              gatewayResetStatus: 'skipped',
+              managerCooldownStatus: 'skipped',
+              reason: fresh.error,
+            });
+            showNotification(
+              t('codex_quota.reset_verify_failed', {
+                name: displayName,
+                message: fresh.error,
+              }),
+              'error'
+            );
+            return;
+          }
+          const verifiedCount = resolveCodexResetCreditsObservationCount(
+            fresh.availableCount,
+            fresh.credits,
+            fresh.creditsObserved
+          );
+          if (verifiedCount === null) {
+            endResetTransaction();
+            recordCodexResetCreditAudit({
+              timestampIso: new Date().toISOString(),
+              accountLabel: displayName,
+              accountId: capturedAccountId,
+              authIndex: capturedAuthIndex,
+              creditId: null,
+              consumedCreditId: null,
+              redeemRequestId: null,
+              selectionMode: 'auto_fefo',
+              selectedWasEarliest: null,
+              outcome: 'verification_failed',
+              reconciliationStatus: 'not_needed',
+              gatewayResetStatus: 'skipped',
+              managerCooldownStatus: 'skipped',
+              reason: 'invalid_payload',
+            });
+            showNotification(
+              t('codex_quota.reset_verify_failed', {
+                name: displayName,
+                message: t('codex_quota.reset_credits_invalid_payload'),
+              }),
+              'error'
+            );
+            return;
+          }
+          commitResetCreditsObservation(row.raw, fresh, verifiedCount);
+          if (verifiedCount <= 0 && !hasCodexResetCreditsAccountMismatch(row.raw, fresh)) {
+            endResetTransaction();
+            recordCodexResetCreditAudit({
+              timestampIso: new Date().toISOString(),
+              accountLabel: displayName,
+              accountId: capturedAccountId,
+              authIndex: capturedAuthIndex,
+              creditId: null,
+              consumedCreditId: null,
+              redeemRequestId: null,
+              selectionMode: 'auto_fefo',
+              selectedWasEarliest: null,
+              outcome: 'aborted',
+              reconciliationStatus: 'not_needed',
+              gatewayResetStatus: 'skipped',
+              managerCooldownStatus: 'skipped',
+              reason: 'no_valid_credits',
+            });
+            showNotification(t('codex_quota.reset_no_credits', { name: displayName }), 'info');
+            return;
+          }
+
+          const verifyNowMs = Date.now();
+          const selection = selectCodexResetCreditForConsumption({
+            isRealtime: fresh.isRealtime === true,
+            creditsObserved: fresh.creditsObserved,
+            availableCount: fresh.availableCount,
+            credits: fresh.credits,
+            rawCredits: fresh.rawCredits,
+            payloadAccountId: fresh.payloadAccountId,
+            expectedAccountId: capturedAccountId,
+            nowMs: verifyNowMs,
+            mode: 'auto_fefo',
+            allowIncompleteList: false,
+          });
+          if (!selection.ok || !selection.selectedCredit) {
+            endResetTransaction();
+            const reason = selection.reason ?? 'no_valid_credits';
+            recordCodexResetCreditAudit({
+              timestampIso: new Date().toISOString(),
+              accountLabel: displayName,
+              accountId: capturedAccountId,
+              authIndex: capturedAuthIndex,
+              creditId: null,
+              consumedCreditId: null,
+              redeemRequestId: null,
+              selectionMode: 'auto_fefo',
+              selectedWasEarliest: null,
+              outcome: 'verification_failed',
+              reconciliationStatus: 'not_needed',
+              gatewayResetStatus: 'skipped',
+              managerCooldownStatus: 'skipped',
+              reason,
+            });
+            if (reason === 'count_only_no_details') {
+              showNotification(
+                t('codex_quota.reset_verify_count_only', { name: displayName }),
+                'error'
+              );
+            } else if (reason === 'incomplete_credit_details') {
+              showNotification(
+                t('codex_quota.reset_verify_incomplete_details', {
+                  name: displayName,
+                  availableCount: selection.observedCount ?? verifiedCount,
+                  returnedCount: selection.candidates.length,
+                }),
+                'error'
+              );
+            } else if (reason === 'account_mismatch') {
+              showNotification(
+                t('codex_quota.reset_account_mismatch', { name: displayName }),
+                'error'
+              );
+            } else if (reason === 'all_credits_expired') {
+              showNotification(
+                t('codex_quota.reset_all_credits_expired', { name: displayName }),
+                'info'
+              );
+            } else if (reason === 'no_valid_credits') {
+              showNotification(t('codex_quota.reset_no_credits', { name: displayName }), 'info');
+            } else {
+              showNotification(
+                t('codex_quota.reset_verify_failed', {
+                  name: displayName,
+                  message: t('codex_quota.reset_credits_invalid_payload'),
+                }),
+                'error'
+              );
+            }
+            return;
+          }
+
+          // Phase 2 (Confirming): Mint one redeemRequestId for this logical intent
+          // and show the earliest-expiring FEFO card details before confirmation.
+          openConsumeConfirmation({
+            targetCredit: selection.selectedCredit,
+            redeemRequestId: createCodexRedeemRequestId(),
+            selectedWasEarliest: selection.selectedWasEarliest,
+            verifiedCount,
+            verifiedNowMs: verifyNowMs,
+            isSameIntentRetry: false,
+            existingPendingIntent: null,
+          });
+        } finally {
+          if (!confirmationOpen) {
+            endResetTransaction();
+          }
+        }
       };
       void runResetTransaction();
     },
     [
       backendCredentialQuota,
+      authFilesRequestScope,
       canResetCodexQuota,
       connectionFingerprint,
-      getDisplayAccount,
       featureAvailability.managerServiceBase,
+      formatResetCreditRemainingText,
+      getDisplayAccount,
+      getObservedCreditStatusForPendingIntent,
+      hideConfirmation,
+      i18n.language,
       invalidateCodexCredentialStatusForSelectionKeys,
       loadCodexResetCreditDetails,
       commitCredentialListRead,
@@ -8380,7 +10584,6 @@ function AccountsPageInner({
       showConfirmation,
       showNotification,
       t,
-      authFilesRequestScope,
     ]
   );
 
@@ -10897,6 +13100,20 @@ function AccountsPageInner({
       previousCycle: definition.previousCycle,
     }));
     const selectedQuotaCooldown = quotaCooldownsByRowKey.get(selectedRow.selectionKey)?.[0] ?? null;
+    const clearingSelectedCooldown = clearingCodexCooldownKeys.has(getAccountQuotaRefreshKey(selectedRow));
+    const selectedCooldownTarget = getCodexCooldownTarget(
+      selectedRow.raw, managerStorageAvailable ? quotaCooldowns.values() : []
+    );
+    const cooldownResetBusy = selectedCooldownTarget !== null &&
+      hasBlockedCooldownTransaction(selectedRow, selectedCooldownTarget.authIndex);
+    const cooldownGenerationMissing = Boolean(selectedCooldownTarget?.manager &&
+      !hasCodexCooldownGeneration(selectedCooldownTarget.manager));
+    const cooldownDisabledReason = cooldownResetBusy ? t('codex_quota.cooldown_clear_reset_busy') :
+      cooldownGenerationMissing ? t('codex_quota.cooldown_clear_generation_missing') : undefined;
+    const gatewayCooldownEvidence = selectedRow.provider === CODEX_CONFIG.type
+      ? readCodexGatewayCooldown(selectedRow.raw) : null;
+    const gatewayRetry = selectedRow.raw.next_retry_after ?? selectedRow.raw.nextRetryAfter;
+    const gatewayRecoveryAt = typeof gatewayRetry === 'string' ? Date.parse(gatewayRetry) : NaN;
     const selectedCodexQuota =
       selectedRow.provider === CODEX_CONFIG.type
         ? getDisplayCodexResetEvidenceQuota(selectedRow)
@@ -10942,19 +13159,29 @@ function AccountsPageInner({
     const renderActiveDetail = () => {
       if (detailTab === 'quota') {
         return (
-          <>
-            <AccountQuotaTab
-              detailView={detailView}
-              windowUsageError={accountWindowUsageError}
-              historyAvailable={requestHistoryAvailable}
-              historyRefreshing={historyRefreshing}
-              onRefreshHistory={() => void refreshAccountHistory(selectedRow)}
-              onResetQuota={() => resetCodexQuotaForRow(selectedRow)}
-              resetQuotaDisabled={
-                !canResetCodexQuota(selectedRow) || resettingSelectedQuota || configurationSaving
-              }
-            />
-          </>
+          <AccountQuotaTab
+            detailView={detailView}
+            windowUsageError={accountWindowUsageError}
+            historyAvailable={requestHistoryAvailable}
+            historyRefreshing={historyRefreshing}
+            onRefreshHistory={() => void refreshAccountHistory(selectedRow)}
+            onResetQuota={() => resetCodexQuotaForRow(selectedRow)}
+            resetQuotaDisabled={
+              !canResetCodexQuota(selectedRow) || resettingSelectedQuota || configurationSaving ||
+              clearingSelectedCooldown
+            }
+            gatewayCooldown={gatewayCooldownEvidence?.quota && !gatewayCooldownEvidence.blocked ? {
+                recoverAtMs: gatewayRecoveryAt > 0 ? gatewayRecoveryAt : undefined,
+              } : undefined}
+            clearCooldown={selectedCooldownTarget || clearingSelectedCooldown ? {
+              onClick: () => void clearCodexCooldown(selectedRow),
+              loading: clearingSelectedCooldown,
+              disabledReason: cooldownDisabledReason,
+              disabled: disableControls || featureAvailability.checking || resettingSelectedQuota ||
+                Boolean(cooldownDisabledReason) || cooldownMutationBusy ||
+                isManualQuotaRefreshing(selectedRow) || quotaRefreshing,
+            } : undefined}
+          />
         );
       }
       if (detailTab === 'config') {

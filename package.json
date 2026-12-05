@@ -12,13 +12,13 @@
   ],
   "overrides": {
     "eslint@10.14.0": {
-      "minimatch": "11.0.3"
+      "minimatch": "11.0.10"
     },
     "@eslint/config-array@0.23.5": {
-      "minimatch": "11.0.3"
+      "minimatch": "11.0.10"
     },
-    "@typescript-eslint/typescript-estree@8.59.3": {
-      "minimatch": "11.0.3"
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.10"
     },
     "eslint-plugin-react-hooks@7.0.1": {
       "eslint": "10.14.0"

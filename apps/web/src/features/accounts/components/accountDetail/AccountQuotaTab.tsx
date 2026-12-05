@@ -102,6 +102,8 @@ interface AccountQuotaTabProps {
   onRefreshHistory: () => void;
   onResetQuota: () => void;
   resetQuotaDisabled: boolean;
+  clearCooldown?: { onClick: () => void; loading: boolean; disabled: boolean; disabledReason?: string };
+  gatewayCooldown?: { recoverAtMs?: number };
 }
 
 const renderResetCreditRemainingText = (
@@ -140,6 +142,8 @@ export function AccountQuotaTab({
   onRefreshHistory,
   onResetQuota,
   resetQuotaDisabled,
+  clearCooldown,
+  gatewayCooldown,
 }: AccountQuotaTabProps) {
   const { t, i18n } = useTranslation();
   const history = detailView.history;
@@ -181,6 +185,7 @@ export function AccountQuotaTab({
       <div className={styles.quotaTabHeader}>
         <div className={styles.quotaPageHeading}>
           <h2 className={styles.quotaPageTitle}>{t('accounts.detail_tab_quota')}</h2>
+          <p>{t('accounts.detail_quota_window_usage_desc')}</p>
         </div>
         <div className={styles.quotaTabActions}>
           <Button
@@ -247,6 +252,11 @@ export function AccountQuotaTab({
         <section className={styles.quotaSection} data-quota-window-group="standard">
           <div className={styles.quotaSectionHeading}>
             <h3>{t('accounts.detail_quota_standard_title', { defaultValue: '标准额度' })}</h3>
+            <span>
+              {t('accounts.detail_quota_standard_desc', {
+                defaultValue: '账号级配额；窗口边界可用时提供区间统计。',
+              })}
+            </span>
           </div>
           {standardWindows.length > 0 ? (
             <div className={styles.quotaCardList}>
@@ -269,6 +279,11 @@ export function AccountQuotaTab({
         <section className={styles.quotaSection} data-quota-window-group="model">
           <div className={styles.quotaSectionHeading}>
             <h3>{t('accounts.detail_quota_model_title', { defaultValue: '模型额度' })}</h3>
+            <span>
+              {t('accounts.detail_quota_model_desc', {
+                defaultValue: '模型范围配额；窗口边界可用时提供区间统计。',
+              })}
+            </span>
           </div>
           <div className={styles.quotaCardList}>
             {modelWindows.map((window) => (
@@ -287,6 +302,11 @@ export function AccountQuotaTab({
         <section className={styles.quotaSection} data-quota-window-group="other">
           <div className={styles.quotaSectionHeading}>
             <h3>{t('accounts.detail_quota_other_items', { defaultValue: '其他额度项' })}</h3>
+            <span>
+              {t('accounts.detail_quota_other_items_desc', {
+                defaultValue: '金额、产品及其他不属于已识别标准或模型窗口的额度。',
+              })}
+            </span>
           </div>
           <div className={styles.quotaCardList}>
             {otherQuotaItems.map((window) => (
@@ -297,6 +317,65 @@ export function AccountQuotaTab({
                 locale={i18n.language}
               />
             ))}
+          </div>
+        </section>
+      ) : null}
+
+      {detailView.quota.cooldown || gatewayCooldown || clearCooldown ? (
+        <section className={styles.quotaSection}>
+          <div className={styles.quotaResetCard}>
+            <div className={styles.quotaResetHeader}>
+              <div className={styles.quotaResetTitle}>
+                <h3>{t('accounts.detail_cooldown')}</h3>
+                {clearCooldown ? <span>{t('codex_quota.cooldown_clear_description')}</span> : null}
+                {clearCooldown?.disabledReason ? <span>{clearCooldown.disabledReason}</span> : null}
+              </div>
+              {clearCooldown ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-quota-clear-cooldown="true"
+                  onClick={clearCooldown.onClick}
+                  disabled={clearCooldown.disabled}
+                  loading={clearCooldown.loading}
+                >
+                  {t('codex_quota.cooldown_clear_action')}
+                </Button>
+              ) : null}
+            </div>
+            {detailView.quota.cooldown ? (
+              <div className={styles.quotaResetCooldown}>
+                <span>{t('codex_quota.cooldown_source_manager')}</span>
+                {detailView.quota.cooldown.reasonCode ? (
+                  <span>{detailView.quota.cooldown.reasonCode === 'codex_usage_limit_reached'
+                    ? t('codex_quota.cooldown_reason_quota')
+                    : t('codex_quota.cooldown_reason', { reason: detailView.quota.cooldown.reasonCode })}</span>
+                ) : null}
+                {detailView.quota.cooldown.recoverAtMs > 0 ? (
+                  <strong
+                    data-quota-cooldown-recover-at="true"
+                    aria-label={t('accounts.health_detail_cooldown', {
+                      recoverAt: formatQuotaResetTimestamp(detailView.quota.cooldown.recoverAtMs, i18n.language),
+                    })}
+                  >
+                    {formatQuotaResetTimestamp(detailView.quota.cooldown.recoverAtMs, i18n.language)}
+                  </strong>
+                ) : null}
+              </div>
+            ) : null}
+            {gatewayCooldown ? (
+              <div className={styles.quotaResetCooldown}>
+                <span>{t('codex_quota.cooldown_source_gateway')}</span>
+                <span>{t('codex_quota.cooldown_reason_quota')}</span>
+                {gatewayCooldown.recoverAtMs ? (
+                  <strong>
+                    {t('accounts.health_detail_cooldown', {
+                      recoverAt: formatQuotaResetTimestamp(gatewayCooldown.recoverAtMs, i18n.language),
+                    })}
+                  </strong>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </section>
       ) : null}
@@ -370,14 +449,6 @@ export function AccountQuotaTab({
                     </div>
                   ))}
                 </div>
-              </div>
-            ) : null}
-            {detailView.quota.cooldown ? (
-              <div className={styles.quotaResetCooldown}>
-                <span>{t('accounts.detail_cooldown')}</span>
-                <strong data-quota-cooldown-recover-at="true">
-                  {formatQuotaResetTimestamp(detailView.quota.cooldown.recoverAtMs, i18n.language)}
-                </strong>
               </div>
             ) : null}
           </div>
