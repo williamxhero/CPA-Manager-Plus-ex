@@ -59,6 +59,9 @@ var candidates = []probeCandidate{
 	{"deepseek", "/user/balance", "api.deepseek.com", "deepseek.com"},
 	{"deepinfra", "/payment/checklist", "api.deepinfra.com", "deepinfra.com"},
 	{balance.OpenAICompatUsageV1, balance.OpenAICompatUsagePath, "wawapii.com", ""},
+	// Relay hosts in the NewAPI family expose a read-only native quota contract
+	// on an inference key. No host is fingerprinted: the contract must be
+	// observed, and quota is never converted into money here.
 	newAPITokenUsage,
 }
 

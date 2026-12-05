@@ -1,0 +1,15 @@
+{
+  "code": true,
+  "data": {
+    "expires_at": 1900000000,
+    "model_limits": {},
+    "model_limits_enabled": false,
+    "name": "sample-finite-key",
+    "object": "token_usage",
+    "total_available": 75000000,
+    "total_granted": 100000000,
+    "total_used": 25000000,
+    "unlimited_quota": false
+  },
+  "message": ""
+}
