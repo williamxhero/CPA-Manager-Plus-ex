@@ -83,6 +83,15 @@ export function CredentialQuotaPanel({
   } catch {
     /* No invented windows. */
   }
+  // A failed attempt carries the only actionable producer diagnostic. Reuse the
+  // Accounts refresh key convention so a bounded Core code names the next step;
+  // an unknown code keeps the raw reason this panel always printed.
+  const failedCode =
+    data?.attempt && data.attempt.queryStatus !== 'success' ? (data.attempt.errorCode ?? '') : '';
+  const failureText = failedCode
+    ? t(`accounts.quota_refresh_error_${failedCode}`, { defaultValue: '' })
+    : '';
+  const sourceReason = failureText || data?.reason;
   const refresh = async () => {
     if (!usable || !data || busy || current.current !== context) return;
     pending.current?.abort();
@@ -163,7 +172,7 @@ export function CredentialQuotaPanel({
             {t('credential_policy.query_not_gate')}
           </p>
           <p>
-            {data.protocol} · {data.attempt?.queryStatus ?? data.state} · {data.reason}
+            {data.protocol} · {data.attempt?.queryStatus ?? data.state} · {sourceReason}
           </p>
           <p>
             {data.accountProvenance} ·{' '}

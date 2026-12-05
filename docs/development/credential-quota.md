@@ -81,6 +81,11 @@ can emit `qwen-coding-plan-cli` / `configured_cli_profile` observations. This is
 configured local provenance, not independent selected-key/account attestation.
 Unenrolled or stale sources remain needs_configuration; the deprecated plugin
 card view has no scoped authority and must not distribute windows to keys.
+A failed Qwen attempt forwards only Core's bounded helper vocabulary
+(`not_logged_in`, `stale_cache`, `cache_missing`, `invalid_cache`,
+`invalid_quota`, `invalid_response`, `timeout`, `needs_configuration`,
+`qwen_cli_quota_failed`); every other protocol and code keeps the generic
+`QUOTA_<STATUS>` token, so the panel/toast copy never invents a reason.
 Other current sources remain explicitly unavailable, never guessed from
 hostname/provider branding.
 

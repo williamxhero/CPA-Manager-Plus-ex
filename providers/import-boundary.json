@@ -153,7 +153,7 @@
       },
       "consumerSnapshot": {
         "repository": "williamxhero/CPA-Qwen",
-        "commit": "968bcde31fc6e5d8152ba3a14f6d0acf18690f0b",
+        "commit": "31cfbff9465512ac1fe3e01a7d2ee19b9648aafe",
         "receipt": "CPA_QWEN_SOURCE.json",
         "verifier": "scripts/verify-manager-snapshot.py",
         "policy": "Complete canonical commit/tree/file hashes; read-only verification before Go; no local maintenance or receipt enrollment."

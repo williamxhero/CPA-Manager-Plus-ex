@@ -576,7 +576,7 @@ func (s *Service) run(job Job, source Source, id, flight string, started time.Ti
 	} else if err == nil && valid(result, source) {
 		readCompleted = result.QueryStatus != "needs_configuration" && result.QueryStatus != "unsupported"
 		obs.QueryStatus = result.QueryStatus
-		obs.ErrorCode = "QUOTA_" + strings.ToUpper(result.QueryStatus)
+		obs.ErrorCode = attemptErrorCode(source.Protocol, result.QueryStatus, result.ErrorCode)
 		obs.ObservedAtMS = result.ObservedAtMS
 		if result.QueryStatus != "success" || result.Protocol != "codex-oauth-wham" || result.AccountProvenance != "selected_oauth_account" {
 			result.PlanType = ""
@@ -607,6 +607,25 @@ func (s *Service) run(job Job, source Source, id, flight string, started time.Ti
 	if saved == nil && job.State == "complete" && observer != nil {
 		observer(job, statusFromRecord(source, committed))
 	}
+}
+
+// Core classifies the Qwen Coding Plan CLI failures it can distinguish. Only
+// this bounded, stable vocabulary is forwarded onto the failed attempt so the
+// scoped panel and the Accounts refresh toast can name the next action; every
+// other code (and every other protocol) keeps the generic status token.
+var qwenCodingPlanFailureCodes = map[string]struct{}{
+	"not_logged_in": {}, "stale_cache": {}, "cache_missing": {},
+	"invalid_cache": {}, "invalid_quota": {}, "invalid_response": {},
+	"timeout": {}, "needs_configuration": {}, "qwen_cli_quota_failed": {},
+}
+
+func attemptErrorCode(protocol, queryStatus, coreCode string) string {
+	if protocol == "qwen-coding-plan-cli" && queryStatus != "success" {
+		if _, ok := qwenCodingPlanFailureCodes[coreCode]; ok {
+			return coreCode
+		}
+	}
+	return "QUOTA_" + strings.ToUpper(queryStatus)
 }
 func valid(r CoreObservation, s Source) bool {
 	if r.ProtocolVersion != 1 {

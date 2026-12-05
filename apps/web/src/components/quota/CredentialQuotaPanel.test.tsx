@@ -2,6 +2,22 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CredentialQuotaPanel } from './CredentialQuotaPanel';
 
+// Real i18next resolves a missing key to defaultValue; mirror that here so an
+// unknown producer code still falls back to the raw reason.
+const { translations } = vi.hoisted(() => ({
+  translations: {
+    'accounts.quota_refresh_error_not_logged_in':
+      'Qwen console is not logged in. Run bl auth login --console, then refresh.',
+  } as Record<string, string>,
+}));
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { defaultValue?: string }) =>
+      translations[key] ?? options?.defaultValue ?? key,
+    i18n: { language: 'en' },
+  }),
+}));
+
 afterEach(() => vi.unstubAllGlobals());
 
 it('invalidates persisted row display on a credential mutation even if auth_index is reused', async () => {
@@ -261,5 +277,41 @@ it('reads persisted windows without querying or downloading credentials', async 
   expect(JSON.stringify(renderer.toJSON())).toContain('42');
   expect(request).toHaveBeenCalledTimes(1);
   expect(request.mock.calls[0]?.[0]).toContain('/usage-service/credential-quota?authIndex=');
+  await act(async () => renderer.unmount());
+});
+
+it('localizes a bounded Qwen failure code and keeps an unknown code on the raw reason', async () => {
+  const failed = (errorCode: string) => ({
+    ...status(),
+    protocol: 'qwen-coding-plan-cli',
+    reason: 'configured_cli_source',
+    stale: false,
+    lastSuccess: undefined,
+    attempt: { queryId: 'failed', queryStatus: 'auth_error', errorCode, observedAtMs: 1 },
+  });
+  let answer = failed('not_logged_in');
+  const request = vi.fn(async () => json(answer));
+  vi.stubGlobal('fetch', request);
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      <CredentialQuotaPanel base="http://manager" managementKey="test" authIndex="a" />
+    );
+  });
+  expect(JSON.stringify(renderer.toJSON())).toContain(
+    'Qwen console is not logged in. Run bl auth login --console, then refresh.'
+  );
+  // A code outside the selected-source vocabulary invents no copy: the panel
+  // keeps printing the raw producer reason it always printed.
+  answer = failed('QUOTA_AUTH_ERROR');
+  await act(async () => renderer.unmount());
+  await act(async () => {
+    renderer = create(
+      <CredentialQuotaPanel base="http://manager" managementKey="test" authIndex="a" />
+    );
+  });
+  const rendered = JSON.stringify(renderer.toJSON());
+  expect(rendered).toContain('configured_cli_source');
+  expect(rendered).not.toContain('QUOTA_AUTH_ERROR');
   await act(async () => renderer.unmount());
 });
