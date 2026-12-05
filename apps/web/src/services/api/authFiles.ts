@@ -1619,6 +1619,32 @@ export const authFilesApi = {
     return normalizeAuthFileModelItems(models);
   },
 
+  /**
+   * 要求 Core 用选中的凭证重新发布模型目录（显式刷新）。
+   *
+   * 与读路径一致，仍用 `name` 选择器定位同一个凭证；区别只是 POST 让 Core 先发布目录，
+   * 再由 Core 在同一个应答里返回 `{"models": [...]}`，因此这里直接采用返回的模型，
+   * 不再补一次 GET。端点缺失（404/405）必须原样抛出：静默回退到 GET 会把 Core 已经
+   * 发布的旧目录伪装成一次成功的刷新。
+   */
+  async refreshModelsForAuthFile(
+    name: string,
+    requestScope?: AuthFilesApiRequestScope
+  ): Promise<AuthFileModelApiItem[]> {
+    const selector = String(name ?? '').trim();
+    if (!selector) throw new Error('Missing credential selector');
+    const endpoint = `/auth-files/models?name=${encodeURIComponent(selector)}`;
+    const data = requestScope
+      ? await apiClient.post<Record<string, unknown>>(
+          endpoint,
+          undefined,
+          createScopedApiRequestConfig(requestScope)
+        )
+      : await apiClient.post<Record<string, unknown>>(endpoint);
+    const models = data.models ?? data['models'];
+    return normalizeAuthFileModelItems(models);
+  },
+
   // 获取指定 channel 的模型定义
   async getModelDefinitions(
     channel: string,

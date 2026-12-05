@@ -109,6 +109,7 @@ describe('oauthApi', () => {
         base_url: 'https://upstream.example/v1',
         api_key: 'test-secret',
         name: 'Work',
+        ...(pluginId === 'cpa-credential-qwen' ? { product: 'token-plan' } : {}),
       };
       const provider = pluginId === 'cpa-credential-qwen' ? 'qwen' : 'opencode-go';
       const id = `${provider}-key-${sha256RawTextHex(`${fields.api_key}\0${fields.base_url}`)}`;
@@ -151,6 +152,7 @@ describe('oauthApi', () => {
               base_url: fields.base_url,
               label: 'Work',
               disabled: false,
+              ...(pluginId === 'cpa-credential-qwen' ? { product: 'token-plan' } : {}),
             }),
           ]),
         });
@@ -173,6 +175,7 @@ describe('oauthApi', () => {
           base_url: fields.base_url,
           label: 'Work',
           disabled: false,
+          ...(pluginId === 'cpa-credential-qwen' ? { product: 'token-plan' } : {}),
         },
         {
           baseURL: 'http://cpa.example:8317/v0/management',
@@ -219,7 +222,7 @@ describe('oauthApi', () => {
         oauthApi.submitPluginCredential(
           'cpa-credential-qwen',
           '/v0/management/plugins/cpa-credential-qwen/credentials',
-          { api_key: 'synthetic-key-a' },
+          { api_key: 'synthetic-key-a', product: 'token-plan' },
           requestScope
         )
       ).rejects.toThrow('rollback could not be confirmed');

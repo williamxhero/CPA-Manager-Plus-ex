@@ -50,6 +50,7 @@ describe('auth file credential refresh demo API', () => {
         api_key: `fictional-demo-${provider}-new-key`,
         base_url: 'https://synthetic-plan.invalid/v1',
         name: 'Synthetic plan',
+        ...(provider === 'qwen' ? { product: 'token-plan' } : {}),
       };
       const created = await planCredentialsApi.create(provider === 'qwen' ? 'cpa-credential-qwen' : 'cpa-credential-opencode', fields, scope);
       const fileName = `${created.id}.json`;
@@ -60,6 +61,7 @@ describe('auth file credential refresh demo API', () => {
         base_url: fields.base_url,
         label: 'Synthetic plan',
         disabled: false,
+        ...(provider === 'qwen' ? { product: 'token-plan' } : {}),
       });
       const runtime = await authFilesApi.lookup({ name: fileName }, scope);
       expect(runtime).toHaveLength(1);
@@ -100,6 +102,7 @@ describe('auth file credential refresh demo API', () => {
           api_key: `fictional-demo-${provider}-edit-key`,
           base_url: 'https://synthetic-plan.invalid/v1',
           name: 'Old label',
+          ...(provider === 'qwen' ? { product: 'token-plan' } : {}),
         },
         scope
       );

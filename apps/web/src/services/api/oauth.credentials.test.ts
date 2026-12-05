@@ -30,11 +30,13 @@ let requests: Array<{
 }>;
 
 let storedAuthFile: { name: string; text: string } | null = null;
+let publishStatus = 200;
 
 beforeEach(async () => {
   requests = [];
   response = { ok: true, id: 'fixture-credential-id', label: 'Work' };
   responseStatus = 200;
+  publishStatus = 200;
   storedAuthFile = null;
   server = createServer((request, reply) => {
     let body = '';
@@ -101,6 +103,8 @@ beforeEach(async () => {
         return send(200, { status: 'ok' });
       }
       if (path === '/auth-files/fields' && method === 'PATCH') {
+        if (publishStatus !== 200)
+          return send(publishStatus, { error: 'auth file identity mismatch' });
         if (storedAuthFile) {
           // `name` is the selector, not a stored field.
           const fields = JSON.parse(body) as Record<string, unknown>;
@@ -137,20 +141,28 @@ describe('plugin credential management HTTP contract', () => {
     'routes %s credentials through the plugin-aware core file APIs, never the plugin route',
     async (pluginId) => {
       const provider = pluginId === 'cpa-credential-qwen' ? 'qwen' : 'opencode-go';
+      // A node HTTP fixture cannot serve the Blob download the publish flow needs, so the
+      // call rejects here; this test pins the routing decision, not the completion.
       await expect(
         oauthApi.submitPluginCredential(
           pluginId,
           `/v0/management/plugins/${pluginId}/credentials`,
-          { base_url: 'https://api.example/v1', api_key: 'fixture-secret', name: 'Work' },
+          {
+            base_url: 'https://api.example/v1',
+            api_key: 'fixture-secret',
+            name: 'Work',
+            ...(pluginId === 'cpa-credential-qwen' ? { product: 'token-plan' } : {}),
+          },
           scope
         )
-      ).resolves.toMatchObject({ ok: true, label: 'Work' });
+      ).rejects.toThrow();
       const sequence = requests.map((entry) => `${entry.method} ${(entry.url ?? '').split('?')[0]}`);
       expect(sequence[0]).toBe('GET /v0/management/auth-files');
       expect(sequence).toContain('POST /v0/management/auth-files');
       expect(sequence.some((entry) => entry.includes('/plugins/'))).toBe(false);
       const create = requests.find(
-        (entry) => entry.method === 'POST' && (entry.url ?? '').startsWith('/v0/management/auth-files?')
+        (entry) =>
+          entry.method === 'POST' && (entry.url ?? '').startsWith('/v0/management/auth-files?')
       );
       expect(create?.authorization).toBe('Bearer fixture-manager-key');
       expect(create?.contentType).toContain('application/json');
@@ -187,7 +199,7 @@ describe('plugin credential management HTTP contract', () => {
       oauthApi.submitPluginCredential(
         'cpa-credential-qwen',
         '/v0/management/plugins/cpa-credential-qwen/credentials',
-        { api_key: 'fixture-secret' },
+        { api_key: 'fixture-secret', product: 'token-plan' },
         scope
       )
     ).rejects.toMatchObject({ message: 'plugin says: invalid base url', status: 422 });

@@ -70,7 +70,7 @@
 
 .planCredentialRow {
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) minmax(200px, 2fr) minmax(180px, 2fr) auto;
+  grid-template-columns: minmax(140px, 1fr) minmax(140px, 1fr) minmax(200px, 2fr) minmax(180px, 2fr) auto;
   align-items: end;
 
   :global(.status-badge) {

@@ -328,7 +328,9 @@
     "invalid_base_url": "请输入有效的 Base URL",
     "success": "凭证添加成功",
     "failed": "凭证添加失败",
-    "duplicate": "凭证已存在"
+    "duplicate": "凭证已存在",
+    "qwen_endpoint_required": "Coding Plan 有两个官方区域：请填写 {{china}}（中国）或 {{intl}}（国际）",
+    "qwen_endpoint_mismatch": "该 Base URL 是 {{actual}} 的官方端点，与所选 {{product}} 不符；请改成 {{product}} 的官方端点或你自己的兼容地址"
   },
   "usage_maintenance": {
     "archive_management": "归档管理",
@@ -1965,6 +1967,7 @@
     "model_provider_not_updated": "上游模型未更新，先前已知的模型可能已过时。",
     "model_load_failed_desc": "凭证模型接口返回错误，待提供商恢复后再试。",
     "model_runtime_list_unsupported": "当前服务端无法返回该凭证的运行时模型列表，仅展示由已保存排除规则推断出的模型。",
+    "model_refresh_unsupported": "当前 Core 版本无法为选中的凭证发布新的模型目录，这里仍显示 Core 最近发布的目录。",
     "model_global_rules_loading": "正在确认全局排除规则…",
     "model_global_rules_unavailable": "全局排除规则不可用；已命中凭证规则的模型仍可确认，其余模型标记为状态未知。",
     "model_definitions_partial": "静态模型定义加载失败，禁用模型展示可能不完整。",

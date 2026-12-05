@@ -10,6 +10,7 @@ import { useAuthFilesModels, type UseAuthFilesModelsResult } from './useAuthFile
 const { mocks } = vi.hoisted(() => ({
   mocks: {
     getModelsForAuthFile: vi.fn(),
+    refreshModelsForAuthFile: vi.fn(),
     getModelDefinitions: vi.fn(),
     showNotification: vi.fn(),
     t: (key: string, options?: { message?: string }) =>
@@ -28,6 +29,7 @@ vi.mock('@/services/api', async (importOriginal) => {
     authFilesApi: {
       ...actual.authFilesApi,
       getModelsForAuthFile: mocks.getModelsForAuthFile,
+      refreshModelsForAuthFile: mocks.refreshModelsForAuthFile,
       getModelDefinitions: mocks.getModelDefinitions,
     },
   };
@@ -66,9 +68,11 @@ describe('useAuthFilesModels', () => {
     latest = null;
     renderer = null;
     mocks.getModelsForAuthFile.mockReset();
+    mocks.refreshModelsForAuthFile.mockReset();
     mocks.getModelDefinitions.mockReset();
     mocks.showNotification.mockReset();
     mocks.getModelsForAuthFile.mockResolvedValue([{ id: 'gpt-5-codex' }]);
+    mocks.refreshModelsForAuthFile.mockResolvedValue([{ id: 'gpt-5-codex' }]);
     mocks.getModelDefinitions.mockResolvedValue([{ id: 'gpt-5-codex' }, { id: 'gpt-5-mini' }]);
   });
 
@@ -86,12 +90,23 @@ describe('useAuthFilesModels', () => {
   it('supersedes an old model read when Core publishes the selected credential models', async () => {
     await mount();
     let resolveOld!: (models: AuthFileModelItem[]) => void;
-    mocks.getModelsForAuthFile.mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve; }));
+    mocks.getModelsForAuthFile.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveOld = resolve;
+      })
+    );
     let oldRead!: Promise<void>;
-    await act(async () => { oldRead = latest!.showModels(file); });
+    await act(async () => {
+      oldRead = latest!.showModels(file);
+    });
     mocks.getModelsForAuthFile.mockResolvedValueOnce([{ id: 'new-model' }]);
-    await act(async () => { latest!.invalidateModels(file, 'success'); });
-    await act(async () => { resolveOld([{ id: 'old-model' }]); await oldRead; });
+    await act(async () => {
+      latest!.invalidateModels(file, 'success');
+    });
+    await act(async () => {
+      resolveOld([{ id: 'old-model' }]);
+      await oldRead;
+    });
     expect(latest?.modelsList).toEqual([{ id: 'new-model' }]);
     expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(2);
   });
@@ -99,25 +114,40 @@ describe('useAuthFilesModels', () => {
   it('reloads the selected models on the next open without invalidating another auth', async () => {
     await mount();
     const other = { ...file, id: 'another-runtime', authIndex: 'auth-2' };
-    await act(async () => { await latest!.showModels(file); await latest!.showModels(other); });
-    await act(async () => { latest!.invalidateModels(file, 'success', false); });
-    await act(async () => { await latest!.showModels(other); });
+    await act(async () => {
+      await latest!.showModels(file);
+      await latest!.showModels(other);
+    });
+    await act(async () => {
+      latest!.invalidateModels(file, 'success', false);
+    });
+    await act(async () => {
+      await latest!.showModels(other);
+    });
     expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(2);
     mocks.getModelsForAuthFile.mockResolvedValueOnce([{ id: 'new-model' }]);
-    await act(async () => { await latest!.showModels(file); });
+    await act(async () => {
+      await latest!.showModels(file);
+    });
     expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(3);
     expect(latest?.modelsList).toEqual([{ id: 'new-model' }]);
   });
 
   it('keeps known models and marks provider refresh as not updated instead of showing an empty catalog', async () => {
     await mount();
-    await act(async () => { await latest!.showModels(file); });
-    await act(async () => { latest!.invalidateModels(file, 'not_updated'); });
+    await act(async () => {
+      await latest!.showModels(file);
+    });
+    await act(async () => {
+      latest!.invalidateModels(file, 'not_updated');
+    });
     expect(latest?.modelsList).toEqual([{ id: 'gpt-5-codex' }]);
     expect(latest?.modelsError).toBe('not_updated');
     expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(1);
     mocks.getModelsForAuthFile.mockResolvedValueOnce([]);
-    await act(async () => { await latest!.refreshModels(file); });
+    await act(async () => {
+      await latest!.refreshModels(file);
+    });
     expect(latest?.modelsList).toEqual([{ id: 'gpt-5-codex' }]);
     expect(latest?.modelsError).toBe('not_updated');
     expect(mocks.showNotification).not.toHaveBeenCalled();
@@ -163,6 +193,139 @@ describe('useAuthFilesModels', () => {
     expect(mocks.showNotification).toHaveBeenCalledWith(
       'auth_files.models_refresh_success',
       'success'
+    );
+  });
+
+  it('publishes a Qwen catalog with an explicit refresh post and no fallback read', async () => {
+    const qwenFile = {
+      ...file,
+      id: 'runtime-qwen-1',
+      type: 'qwen',
+      provider: 'qwen',
+      authIndex: 'auth-qwen-1',
+    } as AuthFileItem;
+    mocks.getModelsForAuthFile.mockResolvedValueOnce([{ id: 'qwen3-coder-plus' }]);
+    mocks.refreshModelsForAuthFile.mockResolvedValueOnce([{ id: 'qwen3.6-plus' }]);
+    await mount();
+
+    await act(async () => {
+      await latest?.showModels(qwenFile);
+    });
+
+    expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(1);
+    expect(mocks.refreshModelsForAuthFile).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await latest?.refreshModels(qwenFile);
+    });
+
+    expect(mocks.refreshModelsForAuthFile).toHaveBeenCalledWith('runtime-qwen-1');
+    expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(1);
+    expect(latest?.modelsList).toEqual([{ id: 'qwen3.6-plus' }]);
+    expect(mocks.showNotification).toHaveBeenCalledWith(
+      'auth_files.models_refresh_success',
+      'success'
+    );
+  });
+
+  it('surfaces an absent Qwen refresh endpoint without a fallback read or fake success', async () => {
+    const qwenFile = {
+      ...file,
+      id: 'runtime-qwen-1',
+      type: 'qwen',
+      provider: 'qwen',
+      authIndex: 'auth-qwen-1',
+    } as AuthFileItem;
+    mocks.getModelsForAuthFile.mockResolvedValueOnce([{ id: 'qwen3-coder-plus' }]);
+    mocks.refreshModelsForAuthFile.mockRejectedValueOnce(
+      Object.assign(new Error('Request failed with status code 405'), { status: 405 })
+    );
+    await mount();
+
+    await act(async () => {
+      await latest?.showModels(qwenFile);
+    });
+    mocks.showNotification.mockReset();
+
+    await act(async () => {
+      await latest?.refreshModels(qwenFile);
+    });
+
+    expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(1);
+    expect(latest?.modelsError).toBe('refresh_unsupported');
+    expect(latest?.modelsList).toEqual([{ id: 'qwen3-coder-plus' }]);
+    expect(mocks.showNotification).not.toHaveBeenCalledWith(
+      'auth_files.models_refresh_success',
+      'success'
+    );
+    expect(mocks.showNotification).not.toHaveBeenCalledWith(
+      expect.stringContaining('notification.load_failed'),
+      'error'
+    );
+  });
+
+  it('maps the machine-readable 409 refusal onto the unsupported refresh state', async () => {
+    const qwenFile = {
+      ...file,
+      id: 'runtime-qwen-1',
+      type: 'qwen',
+      provider: 'qwen',
+      authIndex: 'auth-qwen-1',
+    } as AuthFileItem;
+    mocks.getModelsForAuthFile.mockResolvedValueOnce([{ id: 'qwen3-coder-plus' }]);
+    // Core refuses with 409 and a stable code, while the relayed message text is generic.
+    mocks.refreshModelsForAuthFile.mockRejectedValueOnce(
+      Object.assign(new Error('Request failed with status code 409'), {
+        status: 409,
+        details: { error: { code: 'selected_model_refresh_unsupported' } },
+      })
+    );
+    await mount();
+
+    await act(async () => {
+      await latest?.showModels(qwenFile);
+    });
+    mocks.showNotification.mockReset();
+
+    await act(async () => {
+      await latest?.refreshModels(qwenFile);
+    });
+
+    expect(latest?.modelsError).toBe('refresh_unsupported');
+    expect(latest?.modelsList).toEqual([{ id: 'qwen3-coder-plus' }]);
+    expect(mocks.showNotification).not.toHaveBeenCalled();
+  });
+
+  it('keeps a 409 without the unsupported code as a plain failure', async () => {
+    const qwenFile = {
+      ...file,
+      id: 'runtime-qwen-1',
+      type: 'qwen',
+      provider: 'qwen',
+      authIndex: 'auth-qwen-1',
+    } as AuthFileItem;
+    mocks.getModelsForAuthFile.mockResolvedValueOnce([{ id: 'qwen3-coder-plus' }]);
+    mocks.refreshModelsForAuthFile.mockRejectedValueOnce(
+      Object.assign(new Error('Request failed with status code 409'), {
+        status: 409,
+        details: { error: { code: 'credential_quota_exhausted' } },
+      })
+    );
+    await mount();
+
+    await act(async () => {
+      await latest?.showModels(qwenFile);
+    });
+    mocks.showNotification.mockReset();
+
+    await act(async () => {
+      await latest?.refreshModels(qwenFile);
+    });
+
+    expect(latest?.modelsError).toBe('failed');
+    expect(mocks.showNotification).toHaveBeenCalledWith(
+      expect.stringContaining('notification.load_failed'),
+      'error'
     );
   });
 

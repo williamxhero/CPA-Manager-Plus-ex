@@ -254,6 +254,39 @@ describe('authFilesApi model endpoints', () => {
       cpampScopedRequest: true,
     });
   });
+
+  it('publishes a selected credential catalog with the same name selector as the read', async () => {
+    mocks.post.mockResolvedValue({ models: [{ id: ' qwen3-coder-plus ' }] });
+    const requestScope = {
+      apiBase: 'http://old-cpa.local:8317',
+      managementKey: 'old-cpa-key',
+    };
+
+    await expect(
+      authFilesApi.refreshModelsForAuthFile('runtime-qwen-1', requestScope)
+    ).resolves.toEqual([{ id: 'qwen3-coder-plus' }]);
+
+    expect(mocks.post).toHaveBeenCalledWith('/auth-files/models?name=runtime-qwen-1', undefined, {
+      baseURL: 'http://old-cpa.local:8317/v0/management',
+      headers: { Authorization: 'Bearer old-cpa-key' },
+      cpampScopedRequest: true,
+    });
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
+  it('keeps an absent explicit refresh endpoint visible instead of reading a cached catalog', async () => {
+    const methodNotAllowed = Object.assign(new Error('Request failed with status code 405'), {
+      status: 405,
+    });
+    mocks.post.mockRejectedValue(methodNotAllowed);
+    mocks.get.mockResolvedValue({ models: [{ id: 'stale-model' }] });
+
+    await expect(authFilesApi.refreshModelsForAuthFile('runtime-qwen-1')).rejects.toBe(
+      methodNotAllowed
+    );
+
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
 });
 
 describe('authFilesApi list normalization', () => {

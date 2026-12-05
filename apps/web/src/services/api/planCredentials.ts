@@ -6,6 +6,8 @@ import {
   type AuthFileStatusTarget,
 } from './authFiles';
 import { sha256RawTextHex } from '@/utils/apiKeyHash';
+import { readQwenPlanEndpointIssue } from './qwenPlanProducts';
+import { QWEN_TOKEN_PLAN_URL, isQwenProduct } from './qwenPlanProducts';
 import {
   readAuthFileStatusAuthIndex,
   readAuthFileStatusProvider,
@@ -13,14 +15,20 @@ import {
 } from '@/utils/authFileStatusMutation';
 
 export const PLAN_CREDENTIAL_DEFAULT_URLS: Readonly<Record<string, string>> = {
-  qwen: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+  qwen: QWEN_TOKEN_PLAN_URL,
   'opencode-go': 'https://opencode.ai/zen/go/v1',
 };
+
 const pluginProviders: Readonly<Record<string, string>> = {
   'cpa-credential-qwen': 'qwen',
   'cpa-credential-opencode': 'opencode-go',
 };
-type PlanFields = AuthFileFieldsPatch & { api_key?: string; label?: string; disabled?: boolean };
+type PlanFields = AuthFileFieldsPatch & {
+  api_key?: string;
+  label?: string;
+  disabled?: boolean;
+  product?: string;
+};
 const normalizeURL = (value: string) => value.trim().replace(/\/+$/, '');
 const requestConfig = (
   scope: ApiClientRequestScope | undefined,
@@ -309,6 +317,11 @@ export const planCredentialsApi = {
   ) => {
     const provider = pluginProviders[pluginId];
     if (!provider) throw new Error('Unsupported plan credential provider');
+    // Product is required for Qwen: the credential record states which official
+    // plan it buys, and no other provider carries the field.
+    const product = provider === 'qwen' ? fields.product?.trim() : undefined;
+    if (provider === 'qwen' && !isQwenProduct(product))
+      throw new Error('Select Token Plan or Coding Plan');
     const key = fields.api_key?.trim() || '';
     const baseURL = normalizeURL(fields.base_url?.trim() || PLAN_CREDENTIAL_DEFAULT_URLS[provider]);
     if (!key || /[\r\n\0]/.test(key))
@@ -324,6 +337,16 @@ export const planCredentialsApi = {
     ) {
       throw new Error('Invalid credential Base URL');
     }
+    // The declared product and the endpoint must describe the same plan family.
+    // Official hosts are checked against the product; a custom host carries no
+    // product evidence and stays untouched.
+    if (provider === 'qwen' && isQwenProduct(product)) {
+      const issue = readQwenPlanEndpointIssue(product, fields.base_url?.trim() ?? '');
+      if (issue === 'endpoint_required')
+        throw new Error('Coding Plan needs an explicit official Base URL (China or international)');
+      if (issue === 'endpoint_mismatch')
+        throw new Error('Base URL endpoint does not match the selected Qwen product');
+    }
     const id = `${provider}-key-${sha256RawTextHex(`${key}\0${baseURL}`)}`;
     const name = `${id}.json`;
     const label = (
@@ -332,7 +355,15 @@ export const planCredentialsApi = {
     )
       .split(key)
       .join('[redacted]');
-    const record = { type: provider, id, api_key: key, base_url: baseURL, label, disabled: false };
+    const record = {
+      type: provider,
+      id,
+      api_key: key,
+      base_url: baseURL,
+      ...(product ? { product } : {}),
+      label,
+      disabled: false,
+    };
     const inventory = await authFilesApi.list(scope);
     for (const file of inventory.files) {
       if (file.name === name)
