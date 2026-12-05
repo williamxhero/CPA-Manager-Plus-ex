@@ -64,6 +64,19 @@ Without a conversion profile the result remains native-only. Untyped legacy
 currency/rate fields are rejected; only the profile below can enable money.
 Never assume 500000 quota/USD or infer a wallet from token allocation.
 
+## Automatic match provenance
+
+A successful read-only token-usage probe may persist this contract without
+operator input. That source uses `instanceVersion=read-only-token-usage-matched-v1`,
+`auth=inference-key-readonly-v1`, `nativeUnit=newapi_quota`, no user ID, no
+account scope and no conversion profile. The marker records observed probe
+evidence, not a vendor version or operator instance confirmation; the stored
+`automaticMatch` provenance and the match evidence remain the authority. An
+unlimited result stays `state=unlimited` with no remaining number, so numeric
+placeholders such as `total_available` never become money or native balance.
+Manual edits and user-PAT or browser-session contracts keep their explicit
+operator confirmation and are never overwritten by a later automatic apply.
+
 ## Optional explicit conversion contract
 
 Inside `newAPI`, an optional `conversion` object contains ALL these fields:
@@ -164,9 +177,17 @@ Published [management auth](https://docs.newapi.pro/en/llms.mdx/api/management/a
 and [token usage](https://doc.newapi.pro/en/api/token-usage/) corroborate the
 distinction. IDs version this parser contract, **not** a claimed deployment.
 
-LiangReKui remains a NewAPI-branded candidate with unknown deployed version,
+At the time of the original #74 increment, LiangReKui was a NewAPI-branded candidate with unknown deployed version,
 authorization, account binding and units. Waw/Top/Kele protocols remain unknown.
 LAYSO's published docs provide no public balance REST. No operator contract for
 original OneAPI/custom JSON or independently authorized local session connector
-was supplied: none is implemented or claimed complete. No new platforms, real
-site/account/billing/inference probes or runtime changes are part of this stage.
+was supplied: none is implemented or claimed complete. That stage ran no live probes.
+
+For CPA #108, each of api-top.com, api.layso.ai, kele520.com and
+api.liangrekui.com returned HTTP 200 for its own bound bearer key on the
+read-only token-usage endpoint. The observed shape was a true code,
+`data.object=token_usage`, integer `total_available`, `total_granted` and
+`total_used` fields, and `unlimited_quota=true`. No account-wallet amount was
+proven. Tests share one sanitized fixture because all four shapes agree. Apply
+stores the protocol and source binding, not a duplicate credential; acquisition
+re-resolves the current bound key and refuses a changed origin.

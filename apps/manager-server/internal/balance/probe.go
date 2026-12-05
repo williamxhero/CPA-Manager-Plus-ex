@@ -11,19 +11,24 @@ import (
 // ProbeResult contains only controlled evidence, never a header, body, value
 // or transport error that could echo the bearer credential.
 type ProbeResult struct {
-	Status int
-	Fields []string
-	JSON   bool
-	Reason string
+	Status           int
+	Fields           []string
+	JSON             bool
+	Reason           string
+	NativeQuotaState string // controlled enum; never contains a quota value
 }
 
-// ProbeMonetarySource makes one GET on the existing pinned balance transport.
-// Only adapters whose monetary contract can be checked with a bearer key alone
-// are eligible. Automatic discovery never grants private-target exceptions.
-func ProbeMonetarySource(ctx context.Context, adapter, endpoint, credential string, network NetworkOptions) ProbeResult {
+// ProbeSource makes one GET on the existing pinned balance transport.
+// Only balance/usage contracts that a bound bearer key alone can prove are
+// eligible. Automatic discovery never grants private-target exceptions.
+func ProbeSource(ctx context.Context, adapter, endpoint, credential string, network NetworkOptions) ProbeResult {
 	out := ProbeResult{Fields: []string{}}
+	if strings.TrimSpace(credential) == "" {
+		out.Reason = "credential_unavailable"
+		return out
+	}
 	switch adapter {
-	case "deepseek", "deepinfra", OpenAICompatUsageV1:
+	case "deepseek", "deepinfra", OpenAICompatUsageV1, NewAPITokenUsageV1:
 	default:
 		out.Reason = "unsupported_adapter"
 		return out
@@ -69,8 +74,18 @@ func ProbeMonetarySource(ctx context.Context, adapter, endpoint, credential stri
 			out.Fields = []string{"stripe_balance", "recent"}
 		}
 	case OpenAICompatUsageV1:
-		if _, field, ok := parseCompatUsageBalance(body); ok {
+		if amount, field, ok := parseCompatUsageBalance(body); ok && amount != credential {
 			out.Fields = []string{field}
+		}
+	case NewAPITokenUsageV1:
+		// Evidence stays enum-only; a quota value is never serialized, and the
+		// probe never echoes the key it read with.
+		if quota, _ := parseNewAPITokenUsage(body); quota != nil && quota.State != "unknown" && (quota.Remaining == nil || *quota.Remaining != credential) {
+			out.NativeQuotaState = quota.State
+			out.Fields = []string{"code", "data.object", "data.unlimited_quota"}
+			if quota.State == "finite" {
+				out.Fields = append(out.Fields, "data.total_available")
+			}
 		}
 	}
 	// DeepInfra and compat usage specify USD in their adapter contract rather
