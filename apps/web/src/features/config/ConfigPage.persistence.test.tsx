@@ -732,7 +732,7 @@ describe('ConfigPage CPA v8 visual persistence', () => {
 
   it('persists the retry controls through min-retry-interval and leaves transient cooldown', async () => {
     mocks.useRealVisualConfig = true;
-    mocks.serverVersion = '8.0.77+1.11.0';
+    mocks.serverVersion = '8.0.77+1.12.0';
     let serverYaml = [
       'config-version: 8',
       'routing:',
@@ -777,7 +777,7 @@ describe('ConfigPage CPA v8 visual persistence', () => {
 
   it('writes max-retry-interval when Core is older than the min-interval gate', async () => {
     mocks.useRealVisualConfig = true;
-    mocks.serverVersion = '8.0.77+1.10.0';
+    mocks.serverVersion = '8.0.77+1.11.0';
     let serverYaml = [
       'config-version: 8',
       'routing:',

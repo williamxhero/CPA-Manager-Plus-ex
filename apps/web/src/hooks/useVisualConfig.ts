@@ -224,12 +224,12 @@ export function getCodexIdentityConfuseCompatibility(
 // Core publishes provider-transient-retries from 8.0.77+1.10.0.
 // request-retry accepts -1 and defaults to -1 from 8.0.77+1.11.0.
 // Missing, unparseable, or older versions keep the previous non-negative request-retry field.
-// #151 had not moved Core past 8.0.77+1.11.0, so that same line publishes
-// min-retry-interval: write the new key, and read max-retry-interval only when
-// the new key is absent. Older builds keep the max-retry-interval field.
+// Core #151 publishes min-retry-interval from 8.0.77+1.12.0. Write the new key,
+// and read max-retry-interval only when the new key is absent. Older builds
+// keep the max-retry-interval field.
 const PROVIDER_TRANSIENT_RETRIES_MIN_VERSION = [8, 0, 77, 1, 10, 0] as const;
 const REQUEST_RETRY_UNBOUNDED_MIN_VERSION = [8, 0, 77, 1, 11, 0] as const;
-const MIN_RETRY_INTERVAL_MIN_VERSION = [8, 0, 77, 1, 11, 0] as const;
+const MIN_RETRY_INTERVAL_MIN_VERSION = [8, 0, 77, 1, 12, 0] as const;
 const PROVIDER_TRANSIENT_RETRIES_DEFAULT = '6';
 const REQUEST_RETRY_UNBOUNDED_DEFAULT = '-1';
 const CPA_FORK_IDENTITY_VERSION_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)\+(\d+)\.(\d+)\.(\d+)$/i;

@@ -225,7 +225,7 @@ describe('network retry control order', () => {
     act(() => renderer.unmount());
   });
 
-  it('keeps the old interval label in the same slot when Core is below 8.0.77+1.11.0', () => {
+  it('keeps the old interval label in the same slot when Core is below 8.0.77+1.12.0', () => {
     const { renderer } = renderEditor({
       providerTransientRetriesSupported: true,
       minRetryIntervalSupported: false,

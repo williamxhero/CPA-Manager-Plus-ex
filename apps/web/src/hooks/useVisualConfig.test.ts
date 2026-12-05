@@ -2442,15 +2442,17 @@ describe('request retry rounds', () => {
   });
 });
 
-const supportedMinRetryInterval = { serverVersion: '8.0.77+1.11.0' };
+const supportedMinRetryInterval = { serverVersion: '8.0.77+1.12.0' };
 
 describe('minimum retry interval', () => {
   it.each([
-    ['8.0.77+1.11.0', true],
-    ['v8.0.77+1.11.0', true],
-    ['8.0.77+1.11.1', true],
     ['8.0.77+1.12.0', true],
+    ['v8.0.77+1.12.0', true],
+    ['8.0.77+1.12.1', true],
     ['8.0.78+1.0.0', true],
+    ['8.0.77+1.11.0', false],
+    ['v8.0.77+1.11.0', false],
+    ['8.0.77+1.11.1', false],
     ['8.0.77+1.10.9', false],
     ['8.0.77+1.10.0', false],
     ['8.0.76+9.9.9', false],
@@ -2567,8 +2569,8 @@ describe('minimum retry interval', () => {
     harness.unmount();
   });
 
-  it('keeps max-retry-interval on a Core older than 8.0.77+1.11.0', () => {
-    const harness = mountUseVisualConfig({ serverVersion: '8.0.77+1.10.0' });
+  it('keeps max-retry-interval on a Core older than 8.0.77+1.12.0', () => {
+    const harness = mountUseVisualConfig({ serverVersion: '8.0.77+1.11.0' });
     const yaml = [
       'routing:',
       '  retry:',
