@@ -265,7 +265,7 @@ describe('plan credential runtime activation', () => {
     ).toBe(true);
   });
 
-  it('still requires registered models for enabled opencode-go saves', async () => {
+  it('does not require registered models for enabled opencode-go saves', async () => {
     const before = {
       type: 'opencode-go',
       api_key: key,
@@ -278,22 +278,21 @@ describe('plan credential runtime activation', () => {
     const nextText = JSON.stringify(after);
     mocks.getRaw
       .mockResolvedValueOnce({ data: new Blob([oldText]) })
-      .mockResolvedValueOnce({ data: new Blob([nextText]) })
-      .mockResolvedValueOnce({ data: new Blob([nextText]) })
-      .mockResolvedValue({ data: new Blob([oldText]) });
-    mocks.get
-      .mockResolvedValueOnce({ files: [{ ...runtime, type: 'opencode-go' }] })
-      .mockResolvedValueOnce({ models: [] })
-      .mockResolvedValue({ files: [{ ...runtime, type: 'opencode-go', status: 'active' }] });
+      .mockResolvedValueOnce({ data: new Blob([nextText]) });
+    mocks.get.mockResolvedValue({
+      files: [{ ...runtime, type: 'opencode-go', status: 'active' }],
+    });
     mocks.patch.mockResolvedValue({ status: 'ok' });
-    mocks.post.mockResolvedValue({ status: 'ok' });
     await expect(
       planCredentialsApi.update(
         { name, provider: 'opencode-go' },
         { 'excluded-models': ['new'] },
         scope
       )
-    ).rejects.toThrow(/rolled back|rollback could not be confirmed/);
+    ).resolves.toBeUndefined();
+    expect(
+      mocks.get.mock.calls.every((call) => !String(call[0]).includes('/auth-files/models'))
+    ).toBe(true);
   });
 
   it.each(['qwen', 'opencode-go'])(

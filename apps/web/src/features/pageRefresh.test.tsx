@@ -77,7 +77,6 @@ vi.mock('react-i18next', () => ({
 }));
 vi.mock('react-router-dom', async (importOriginal) => ({
   parsePath: (await importOriginal<typeof import('react-router-dom')>()).parsePath,
-  useResolvedPath: (await importOriginal<typeof import('react-router-dom')>()).parsePath,
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
   useNavigate: () => mocks.noop,
   useResolvedPath: (to: string) => ({ pathname: to.split(/[?#]/, 1)[0] }),
