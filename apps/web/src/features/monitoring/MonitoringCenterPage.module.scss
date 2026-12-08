@@ -1568,19 +1568,52 @@
 }
 
 .realtimeClientColumn {
-  width: auto;
+  width: 100%;
+  max-width: 0;
   min-width: 0;
   vertical-align: top;
+}
+
+.realtimeClientDetails {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--monitor-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.realtimeClientSummary {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--monitor-accent) 55%, transparent);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
 }
 
 .realtimeClientCell {
   display: grid;
   gap: 2px;
   min-width: 0;
+  max-width: 100%;
+  margin-top: 4px;
+  padding-left: 16px;
   color: var(--monitor-muted);
   font-size: 12px;
   line-height: 1.35;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .realtimeClientLine {
@@ -1589,6 +1622,11 @@
 }
 
 .realtimeClientEmpty {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--monitor-muted);
 }
 

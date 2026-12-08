@@ -657,7 +657,7 @@ describe('RealtimeEventsPanel', () => {
     expect(fullMarkup).not.toContain('<small>Account: visible-user@example.com</small>');
   });
 
-  it('exposes request metadata in the Client column only in full mode', () => {
+  it('exposes request metadata in a collapsed Client disclosure only in full mode', () => {
     const row = baseRow({
       clientIp: '192.0.2.10',
       xForwardedFor: '203.0.113.5, 198.51.100.8',
@@ -672,9 +672,11 @@ describe('RealtimeEventsPanel', () => {
     }
     expect(maskedMarkup).toContain(`class="${styles.realtimeClientColumn}"`);
     expect(maskedMarkup).toContain(`class="${styles.realtimeClientEmpty}"`);
+    expect(fullMarkup).toContain(`class="${styles.realtimeClientDetails}"`);
+    expect(fullMarkup).toContain(`class="${styles.realtimeClientSummary}"`);
+    expect(fullMarkup).toContain('(192.0.2.10)test-client/1.0');
+    expect(fullMarkup).not.toMatch(/<details[^>]*\sopen[=\s>]/);
     expect(fullMarkup).toContain(`class="${styles.realtimeClientCell}"`);
-    expect(fullMarkup).not.toContain(`<details class="${styles.realtimeRequestMetadata}">`);
-    expect(fullMarkup).not.toContain('<summary>Request metadata</summary>');
     expect(fullMarkup).toContain('Client IP: 192.0.2.10');
     expect(fullMarkup).toContain(
       'Forwarded chain (unverified): 203.0.113.5, 198.51.100.8'

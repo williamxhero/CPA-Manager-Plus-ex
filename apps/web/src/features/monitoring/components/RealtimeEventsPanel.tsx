@@ -128,6 +128,13 @@ const formatShortHash = (value: string | null | undefined) => {
   return trimmed ? `#${trimmed.slice(0, 8)}` : '';
 };
 
+const buildRealtimeClientSummary = (row: Pick<RealtimeLogRow, 'clientIp' | 'userAgent'>) => {
+  const ip = formatReadableText(row.clientIp);
+  const userAgent = formatReadableText(row.userAgent);
+  if (!ip && !userAgent) return '';
+  return `(${ip})${userAgent}`;
+};
+
 const clampNumber = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), max);
 
@@ -1362,16 +1369,21 @@ export function RealtimeEventsPanel({
                   </td>
                   <td className={styles.realtimeClientColumn}>
                     {sourceDisplay.requestMetadataTitle ? (
-                      <div
-                        className={styles.realtimeClientCell}
+                      <details
+                        className={styles.realtimeClientDetails}
                         title={sourceDisplay.requestMetadataTitle}
                       >
-                        {sourceDisplay.requestMetadataTitle.split('\n').map((line) => (
-                          <span key={line} className={styles.realtimeClientLine}>
-                            {line}
-                          </span>
-                        ))}
-                      </div>
+                        <summary className={styles.realtimeClientSummary}>
+                          {buildRealtimeClientSummary(row) || t('monitoring.column_client')}
+                        </summary>
+                        <div className={styles.realtimeClientCell}>
+                          {sourceDisplay.requestMetadataTitle.split('\n').map((line) => (
+                            <span key={line} className={styles.realtimeClientLine}>
+                              {line}
+                            </span>
+                          ))}
+                        </div>
+                      </details>
                     ) : (
                       <span className={styles.realtimeClientEmpty}>—</span>
                     )}
