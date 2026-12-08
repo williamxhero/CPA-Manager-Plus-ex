@@ -4101,6 +4101,7 @@
     "latest_request_time": "Latest Request",
     "latest_request_time_short": "Latest",
     "column_time": "Time",
+    "column_client": "Client",
     "focus_account": "Focus Account",
     "clear_focus": "Clear Focus",
     "account_focused": "Focused",

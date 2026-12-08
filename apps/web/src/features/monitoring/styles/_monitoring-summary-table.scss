@@ -709,19 +709,10 @@
   }
 
   .realtimeTable {
-    --realtime-col-time: 1%;
-    --realtime-col-source: 1%;
-    --realtime-col-model: 1%;
-    --realtime-col-effort: 8%;
-    --realtime-col-recent: 7%;
-    --realtime-col-status: 8%;
-    --realtime-col-success-rate: 8%;
-    --realtime-col-total-calls: 6%;
-    --realtime-col-tps: 6%;
-    --realtime-col-latency: 11%;
-    --realtime-col-usage: 8%;
-    --realtime-col-cost: 6%;
+    --realtime-col-fit: 1%;
+    --realtime-col-client: auto;
 
+    width: 100%;
     min-width: 1180px;
     border-collapse: separate;
     border-spacing: 0 8px;
@@ -729,52 +720,12 @@
     table-layout: auto;
   }
 
-  .realtimeTable col:nth-child(1) {
-    width: var(--realtime-col-time);
+  .realtimeTable col:nth-child(-n + 12) {
+    width: var(--realtime-col-fit);
   }
 
-  .realtimeTable col:nth-child(2) {
-    width: var(--realtime-col-source);
-  }
-
-  .realtimeTable col:nth-child(3) {
-    width: var(--realtime-col-model);
-  }
-
-  .realtimeTable col:nth-child(4) {
-    width: var(--realtime-col-effort);
-  }
-
-  .realtimeTable col:nth-child(5) {
-    width: var(--realtime-col-recent);
-  }
-
-  .realtimeTable col:nth-child(6) {
-    width: var(--realtime-col-status);
-  }
-
-  .realtimeTable col:nth-child(7) {
-    width: var(--realtime-col-success-rate);
-  }
-
-  .realtimeTable col:nth-child(8) {
-    width: var(--realtime-col-total-calls);
-  }
-
-  .realtimeTable col:nth-child(9) {
-    width: var(--realtime-col-tps);
-  }
-
-  .realtimeTable col:nth-child(10) {
-    width: var(--realtime-col-latency);
-  }
-
-  .realtimeTable col:nth-child(11) {
-    width: var(--realtime-col-usage);
-  }
-
-  .realtimeTable col:nth-child(12) {
-    width: var(--realtime-col-cost);
+  .realtimeTable col:nth-child(13) {
+    width: var(--realtime-col-client);
   }
 
   .table thead th {

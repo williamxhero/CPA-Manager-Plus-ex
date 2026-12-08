@@ -25,6 +25,7 @@ const t = ((key: string, options?: Record<string, unknown>) => {
     'monitoring.column_success_rate': 'Success',
     'monitoring.column_success_rate_short': 'Success Rate',
     'monitoring.column_time': 'Time',
+    'monitoring.column_client': 'Client',
     'monitoring.column_type': 'Type',
     'monitoring.elapsed_short': 'Elapsed',
     'monitoring.executor_type_short': 'Executor',
@@ -232,23 +233,23 @@ describe('RealtimeEventsPanel', () => {
       })
     );
 
-    expect(markup).toContain(
-      `class="${styles.realtimeSettingsColumn}">Reasoning / Tier</th>`
-    );
+    expect(markup).toContain(styles.realtimeSettingsColumn);
+    expect(markup).toContain('>Reasoning / Tier</th>');
     expect(markup).toContain('>TPS</th>');
     expect(markup).toContain(styles.realtimeTpsColumn);
     expect(markup).toContain(styles.realtimeLatencyColumn);
     expect(markup).toContain(styles.realtimeTimeColumn);
+    expect(markup).toContain(styles.realtimeClientColumn);
     expect(markup.match(new RegExp(styles.realtimeCenteredColumn, 'g'))).toHaveLength(8);
     expect(markup.match(new RegExp(styles.realtimeSettingsColumn, 'g'))).toHaveLength(2);
     expect(markup).toContain('>Recent Status</th>');
     expect(markup).toContain('>Success Rate</th>');
     expect(markup).toContain('Source / API Key');
+    expect(markup).toContain('>Client</th>');
     expect(markup.indexOf('>Time</th>')).toBeLessThan(markup.indexOf('>Source / API Key</th>'));
     expect(markup.indexOf('>Source / API Key</th>')).toBeLessThan(markup.indexOf('>Model</th>'));
-    expect(markup.indexOf('>Model</th>')).toBeLessThan(
-      markup.indexOf(`class="${styles.realtimeSettingsColumn}">Reasoning / Tier</th>`)
-    );
+    expect(markup.indexOf('>Model</th>')).toBeLessThan(markup.indexOf('>Reasoning / Tier</th>'));
+    expect(markup.indexOf('>Cost</th>')).toBeLessThan(markup.indexOf('>Client</th>'));
     expect(markup).not.toContain('>Executor: codex<');
     expect(markup).not.toContain('Executor: codex');
     expect(markup).toContain('>Reasoning</span><span class=');
@@ -363,13 +364,12 @@ describe('RealtimeEventsPanel', () => {
     const markup = renderPanel(baseRow({ reasoningTokens: 0 }));
 
     expect(markup).toContain('<colgroup>');
-    expect(markup.match(/<col\b/g)).toHaveLength(12);
+    expect(markup.match(/<col\b/g)).toHaveLength(13);
     expect(
       markup.match(new RegExp(`class="[^"]*${styles.realtimeSettingValue}[^"]*">-</span>`, 'g'))
     ).toHaveLength(2);
-    expect(markup).toContain(
-      `class="${styles.realtimeSettingsColumn}">Reasoning / Tier</th>`
-    );
+    expect(markup).toContain(styles.realtimeSettingsColumn);
+    expect(markup).toContain('>Reasoning / Tier</th>');
     expect(markup).toContain('>TPS</th>');
     expect(markup).toContain('Success');
     expect(markup).toContain('>Elapsed</th>');
@@ -402,8 +402,10 @@ describe('RealtimeEventsPanel', () => {
       })
     );
 
-    expect(markup).toContain(`class="${styles.realtimeSourceColumn}">Source / API Key</th>`);
+    expect(markup).toContain(styles.realtimeSourceColumn);
+    expect(markup).toContain('>Source / API Key</th>');
     expect(markup).toContain('API Key: Team A');
+    expect(markup).toContain('>Client</th>');
     expect(markup).not.toContain('#12345678');
     expect(markup).toContain('API Key hash: 1234567890abcdef');
     expect(markup).toContain('Masked key: sk-...cdef');
@@ -655,7 +657,7 @@ describe('RealtimeEventsPanel', () => {
     expect(fullMarkup).not.toContain('<small>Account: visible-user@example.com</small>');
   });
 
-  it('exposes request metadata through a keyboard-expandable disclosure only in full mode', () => {
+  it('exposes request metadata in the Client column only in full mode', () => {
     const row = baseRow({
       clientIp: '192.0.2.10',
       xForwardedFor: '203.0.113.5, 198.51.100.8',
@@ -668,9 +670,11 @@ describe('RealtimeEventsPanel', () => {
       expect(maskedMarkup).not.toContain(value);
       expect(fullMarkup).toContain(value);
     }
-    expect(maskedMarkup).not.toContain('Request metadata');
-    expect(fullMarkup).toContain(`<details class="${styles.realtimeRequestMetadata}">`);
-    expect(fullMarkup).toContain('<summary>Request metadata</summary>');
+    expect(maskedMarkup).toContain(`class="${styles.realtimeClientColumn}"`);
+    expect(maskedMarkup).toContain(`class="${styles.realtimeClientEmpty}"`);
+    expect(fullMarkup).toContain(`class="${styles.realtimeClientCell}"`);
+    expect(fullMarkup).not.toContain(`<details class="${styles.realtimeRequestMetadata}">`);
+    expect(fullMarkup).not.toContain('<summary>Request metadata</summary>');
     expect(fullMarkup).toContain('Client IP: 192.0.2.10');
     expect(fullMarkup).toContain(
       'Forwarded chain (unverified): 203.0.113.5, 198.51.100.8'

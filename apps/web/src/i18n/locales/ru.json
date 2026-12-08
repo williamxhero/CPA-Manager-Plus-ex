@@ -4099,6 +4099,7 @@
     "latest_request_time": "Последний запрос",
     "latest_request_time_short": "Посл.",
     "column_time": "Время",
+    "column_client": "Клиент",
     "focus_account": "Фокус на аккаунте",
     "clear_focus": "Снять фокус",
     "account_focused": "В фокусе",

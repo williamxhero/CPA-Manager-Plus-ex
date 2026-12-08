@@ -1320,32 +1320,30 @@
 @include summaryTable.styles;
 @include accountOverview.styles;
 .realtimeTable {
-  --realtime-col-time: 1%;
-  --realtime-col-source: 1%;
-  --realtime-col-model: 1%;
-  --realtime-col-tps: 8%;
-  --realtime-col-latency: 8%;
+  --realtime-col-fit: 1%;
+  --realtime-col-client: auto;
+  width: 100%;
 }
 
 .realtimeTable .logTypeCell .primaryCell > span {
   display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
   white-space: nowrap;
 }
 
 .realtimeTable .primaryCell small {
-  white-space: normal;
-  word-break: break-word;
+  white-space: nowrap;
+  word-break: normal;
   line-height: 1.45;
 }
 
 .realtimeTable .logTypeCell .primaryCell > small {
   display: block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
   white-space: nowrap;
 }
 
@@ -1443,22 +1441,23 @@
 }
 
 .realtimeModelCell {
-  max-width: 100%;
+  max-width: none;
+  width: max-content;
 }
 
 .realtimeModelText {
   display: block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
   white-space: nowrap !important;
 }
 
 .realtimeModelRoutedText {
   display: block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
   white-space: nowrap !important;
   color: var(--monitor-muted);
   font-size: 12px;
@@ -1468,15 +1467,16 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  max-width: 100%;
+  max-width: none;
+  width: max-content;
   margin-top: 1px;
   color: var(--monitor-amber);
   font-size: 12px;
 }
 
 .realtimeModelResponseText {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow: visible;
+  text-overflow: clip;
   white-space: nowrap !important;
   color: var(--monitor-amber);
 }
@@ -1550,23 +1550,46 @@
   text-align: center !important;
 }
 
-.realtimeTimeColumn,
-.realtimeSourceColumn,
-.realtimeModelColumn {
+.realtimeFitColumn {
   width: 1%;
   white-space: nowrap;
   vertical-align: top;
 }
 
-.realtimeSourceColumn,
-.realtimeModelColumn {
-  max-width: 12rem;
-}
-
 .realtimeSourceColumn .logTypeCell,
 .realtimeSourceColumn .primaryCell,
-.realtimeModelColumn .realtimeModelCell {
-  max-width: 12rem;
+.realtimeModelColumn .realtimeModelCell,
+.realtimeSettingsColumn .realtimeSettingsCell,
+.realtimeLatencyColumn .realtimeMetricCell,
+.realtimeUsageColumn .realtimeUsageCell {
+  width: max-content;
+  max-width: none;
+  min-width: max-content;
+}
+
+.realtimeClientColumn {
+  width: auto;
+  min-width: 0;
+  vertical-align: top;
+}
+
+.realtimeClientCell {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--monitor-muted);
+  font-size: 12px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.realtimeClientLine {
+  display: block;
+  min-width: 0;
+}
+
+.realtimeClientEmpty {
+  color: var(--monitor-muted);
 }
 
 .realtimeSettingsColumn {

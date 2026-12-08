@@ -1098,21 +1098,47 @@ export function RealtimeEventsPanel({
             <col />
             <col />
             <col />
+            <col />
           </colgroup>
           <thead>
             <tr>
-              <th className={styles.realtimeTimeColumn}>{t('monitoring.column_time')}</th>
-              <th className={styles.realtimeSourceColumn}>{sourceApiKeyLabel}</th>
-              <th className={styles.realtimeModelColumn}>{t('monitoring.column_model')}</th>
-              <th className={styles.realtimeSettingsColumn}>{reasoningServiceLabel}</th>
-              <th className={styles.realtimeCenteredColumn}>{recentStatusLabel}</th>
-              <th className={styles.realtimeCenteredColumn}>{requestStatusLabel}</th>
-              <th className={styles.realtimeCenteredColumn}>{successRateLabel}</th>
-              <th className={styles.realtimeCenteredColumn}>{totalCallsLabel}</th>
-              <th className={styles.realtimeTpsColumn}>{t('monitoring.column_output_tps')}</th>
-              <th className={styles.realtimeLatencyColumn}>{t('monitoring.elapsed_short')}</th>
-              <th>{usageLabel}</th>
-              <th>{costLabel}</th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeTimeColumn}`}>
+                {t('monitoring.column_time')}
+              </th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeSourceColumn}`}>
+                {sourceApiKeyLabel}
+              </th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeModelColumn}`}>
+                {t('monitoring.column_model')}
+              </th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeSettingsColumn}`}>
+                {reasoningServiceLabel}
+              </th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeCenteredColumn}`}>
+                {recentStatusLabel}
+              </th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeCenteredColumn}`}>
+                {requestStatusLabel}
+              </th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeCenteredColumn}`}>
+                {successRateLabel}
+              </th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeCenteredColumn}`}>
+                {totalCallsLabel}
+              </th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeTpsColumn}`}>
+                {t('monitoring.column_output_tps')}
+              </th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeLatencyColumn}`}>
+                {t('monitoring.elapsed_short')}
+              </th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeUsageColumn}`}>
+                {usageLabel}
+              </th>
+              <th className={`${styles.realtimeFitColumn} ${styles.realtimeCostColumn}`}>
+                {costLabel}
+              </th>
+              <th className={styles.realtimeClientColumn}>{t('monitoring.column_client')}</th>
             </tr>
           </thead>
           <tbody>
@@ -1163,27 +1189,17 @@ export function RealtimeEventsPanel({
               const tokenUsage = buildRealtimeTokenUsageDetails(row, t);
               return (
                 <tr key={row.id} className={row.failed ? styles.logRowFailed : undefined}>
-                  <td className={styles.realtimeTimeColumn}>
+                  <td className={`${styles.realtimeFitColumn} ${styles.realtimeTimeColumn}`}>
                     <div className={styles.realtimeTimeCell}>
                       <span className={styles.realtimeTimeLine}>{timeParts.date}</span>
                       <span className={styles.realtimeTimeLine}>{timeParts.time}</span>
                     </div>
                   </td>
-                  <td className={styles.realtimeSourceColumn}>
+                  <td className={`${styles.realtimeFitColumn} ${styles.realtimeSourceColumn}`}>
                     <div className={styles.logTypeCell}>
                       <div className={styles.primaryCell} title={sourceDisplay.title}>
                         <span>{sourceDisplay.primary}</span>
                         {sourceDisplay.meta ? <small>{sourceDisplay.meta}</small> : null}
-                        {sourceDisplay.requestMetadataTitle ? (
-                          <details className={styles.realtimeRequestMetadata}>
-                            <summary>{t('monitoring.request_metadata')}</summary>
-                            <small>
-                              {sourceDisplay.requestMetadataTitle.split('\n').map((line) => (
-                                <span key={line}>{line}</span>
-                              ))}
-                            </small>
-                          </details>
-                        ) : null}
                         {apiKeyDisplay ? (
                           <small className={styles.realtimeApiKeyLine} title={apiKeyDisplay.title}>
                             {`${t('monitoring.realtime_api_key_label')}: ${apiKeyDisplay.display}`}
@@ -1192,7 +1208,7 @@ export function RealtimeEventsPanel({
                       </div>
                     </div>
                   </td>
-                  <td className={styles.realtimeModelColumn}>
+                  <td className={`${styles.realtimeFitColumn} ${styles.realtimeModelColumn}`}>
                     <div
                       className={`${styles.primaryCell} ${styles.realtimeModelCell}`}
                       title={modelTooltipLines.join('\n')}
@@ -1217,7 +1233,9 @@ export function RealtimeEventsPanel({
                       ) : null}
                     </div>
                   </td>
-                  <td className={styles.realtimeSettingsColumn}>
+                  <td
+                    className={`${styles.realtimeFitColumn} ${styles.realtimeSettingsColumn}`}
+                  >
                     <div className={styles.realtimeSettingsCell}>
                       <span className={styles.realtimeSettingLine}>
                         <span className={styles.realtimeSettingLabel}>
@@ -1241,12 +1259,16 @@ export function RealtimeEventsPanel({
                       </span>
                     </div>
                   </td>
-                  <td className={styles.realtimeCenteredColumn}>
+                  <td
+                    className={`${styles.realtimeFitColumn} ${styles.realtimeCenteredColumn}`}
+                  >
                     <div className={styles.recentStatusCell}>
                       <RecentPattern pattern={row.recentPattern} variant="plain" />
                     </div>
                   </td>
-                  <td className={styles.realtimeCenteredColumn}>
+                  <td
+                    className={`${styles.realtimeFitColumn} ${styles.realtimeCenteredColumn}`}
+                  >
                     <div className={styles.primaryCell}>
                       {requestDiagnosticDetails ? (
                         <RealtimeRequestDiagnosticStatus
@@ -1278,6 +1300,7 @@ export function RealtimeEventsPanel({
                   </td>
                   <td
                     className={[
+                      styles.realtimeFitColumn,
                       styles.realtimeCenteredColumn,
                       row.successRate >= 0.95
                         ? styles.goodText
@@ -1288,15 +1311,19 @@ export function RealtimeEventsPanel({
                   >
                     {formatPercent(row.successRate)}
                   </td>
-                  <td className={styles.realtimeCenteredColumn}>
+                  <td
+                    className={`${styles.realtimeFitColumn} ${styles.realtimeCenteredColumn}`}
+                  >
                     {formatCompactNumber(row.requestCount)}
                   </td>
-                  <td className={styles.realtimeTpsColumn}>
+                  <td className={`${styles.realtimeFitColumn} ${styles.realtimeTpsColumn}`}>
                     <span className={styles.realtimeTpsCell}>
                       {formatTokensPerSecond(row.tokensPerSecond, locale)}
                     </span>
                   </td>
-                  <td className={styles.realtimeLatencyColumn}>
+                  <td
+                    className={`${styles.realtimeFitColumn} ${styles.realtimeLatencyColumn}`}
+                  >
                     <div className={styles.realtimeMetricCell}>
                       <span className={styles.realtimeMetricLine}>
                         <span className={styles.realtimeMetricLabel}>
@@ -1324,19 +1351,37 @@ export function RealtimeEventsPanel({
                       </span>
                     </div>
                   </td>
-                  <td>
+                  <td className={`${styles.realtimeFitColumn} ${styles.realtimeUsageColumn}`}>
                     <RealtimeTokenUsage
                       details={tokenUsage}
                       tooltipId={`${tooltipIdPrefix}-token-usage-tooltip-${row.id}`}
                     />
                   </td>
-                  <td>{hasPrices ? formatUsd(row.totalCost, 3) : '--'}</td>
+                  <td className={`${styles.realtimeFitColumn} ${styles.realtimeCostColumn}`}>
+                    {hasPrices ? formatUsd(row.totalCost, 3) : '--'}
+                  </td>
+                  <td className={styles.realtimeClientColumn}>
+                    {sourceDisplay.requestMetadataTitle ? (
+                      <div
+                        className={styles.realtimeClientCell}
+                        title={sourceDisplay.requestMetadataTitle}
+                      >
+                        {sourceDisplay.requestMetadataTitle.split('\n').map((line) => (
+                          <span key={line} className={styles.realtimeClientLine}>
+                            {line}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className={styles.realtimeClientEmpty}>—</span>
+                    )}
+                  </td>
                 </tr>
               );
             })}
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={12}>{emptyState}</td>
+                <td colSpan={13}>{emptyState}</td>
               </tr>
             ) : null}
           </tbody>
