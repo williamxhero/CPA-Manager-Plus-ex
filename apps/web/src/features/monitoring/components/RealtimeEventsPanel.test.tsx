@@ -244,6 +244,11 @@ describe('RealtimeEventsPanel', () => {
     expect(markup).toContain('>Recent Status</th>');
     expect(markup).toContain('>Success Rate</th>');
     expect(markup).toContain('Source / API Key');
+    expect(markup.indexOf('>Time</th>')).toBeLessThan(markup.indexOf('>Source / API Key</th>'));
+    expect(markup.indexOf('>Source / API Key</th>')).toBeLessThan(markup.indexOf('>Model</th>'));
+    expect(markup.indexOf('>Model</th>')).toBeLessThan(
+      markup.indexOf(`class="${styles.realtimeSettingsColumn}">Reasoning / Tier</th>`)
+    );
     expect(markup).not.toContain('>Executor: codex<');
     expect(markup).not.toContain('Executor: codex');
     expect(markup).toContain('>Reasoning</span><span class=');
@@ -397,7 +402,7 @@ describe('RealtimeEventsPanel', () => {
       })
     );
 
-    expect(markup).toContain('<th>Source / API Key</th>');
+    expect(markup).toContain(`class="${styles.realtimeSourceColumn}">Source / API Key</th>`);
     expect(markup).toContain('API Key: Team A');
     expect(markup).not.toContain('#12345678');
     expect(markup).toContain('API Key hash: 1234567890abcdef');

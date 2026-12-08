@@ -1320,11 +1320,11 @@
 @include summaryTable.styles;
 @include accountOverview.styles;
 .realtimeTable {
-  --realtime-col-source: 16%;
-  --realtime-col-model: 16%;
+  --realtime-col-time: 1%;
+  --realtime-col-source: 1%;
+  --realtime-col-model: 1%;
   --realtime-col-tps: 8%;
   --realtime-col-latency: 8%;
-  --realtime-col-time: 8%;
 }
 
 .realtimeTable .logTypeCell .primaryCell > span {
@@ -1548,6 +1548,25 @@
 .realtimeTpsColumn,
 .realtimeCenteredColumn {
   text-align: center !important;
+}
+
+.realtimeTimeColumn,
+.realtimeSourceColumn,
+.realtimeModelColumn {
+  width: 1%;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.realtimeSourceColumn,
+.realtimeModelColumn {
+  max-width: 12rem;
+}
+
+.realtimeSourceColumn .logTypeCell,
+.realtimeSourceColumn .primaryCell,
+.realtimeModelColumn .realtimeModelCell {
+  max-width: 12rem;
 }
 
 .realtimeSettingsColumn {
@@ -2255,7 +2274,7 @@
   }
 
   .realtimeTable {
-    min-width: 1260px;
+    min-width: 1180px;
   }
 }
 

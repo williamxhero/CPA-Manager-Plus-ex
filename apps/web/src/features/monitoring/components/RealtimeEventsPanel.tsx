@@ -1101,8 +1101,9 @@ export function RealtimeEventsPanel({
           </colgroup>
           <thead>
             <tr>
-              <th>{sourceApiKeyLabel}</th>
-              <th>{t('monitoring.column_model')}</th>
+              <th className={styles.realtimeTimeColumn}>{t('monitoring.column_time')}</th>
+              <th className={styles.realtimeSourceColumn}>{sourceApiKeyLabel}</th>
+              <th className={styles.realtimeModelColumn}>{t('monitoring.column_model')}</th>
               <th className={styles.realtimeSettingsColumn}>{reasoningServiceLabel}</th>
               <th className={styles.realtimeCenteredColumn}>{recentStatusLabel}</th>
               <th className={styles.realtimeCenteredColumn}>{requestStatusLabel}</th>
@@ -1110,7 +1111,6 @@ export function RealtimeEventsPanel({
               <th className={styles.realtimeCenteredColumn}>{totalCallsLabel}</th>
               <th className={styles.realtimeTpsColumn}>{t('monitoring.column_output_tps')}</th>
               <th className={styles.realtimeLatencyColumn}>{t('monitoring.elapsed_short')}</th>
-              <th className={styles.realtimeTimeColumn}>{t('monitoring.column_time')}</th>
               <th>{usageLabel}</th>
               <th>{costLabel}</th>
             </tr>
@@ -1163,7 +1163,13 @@ export function RealtimeEventsPanel({
               const tokenUsage = buildRealtimeTokenUsageDetails(row, t);
               return (
                 <tr key={row.id} className={row.failed ? styles.logRowFailed : undefined}>
-                  <td>
+                  <td className={styles.realtimeTimeColumn}>
+                    <div className={styles.realtimeTimeCell}>
+                      <span className={styles.realtimeTimeLine}>{timeParts.date}</span>
+                      <span className={styles.realtimeTimeLine}>{timeParts.time}</span>
+                    </div>
+                  </td>
+                  <td className={styles.realtimeSourceColumn}>
                     <div className={styles.logTypeCell}>
                       <div className={styles.primaryCell} title={sourceDisplay.title}>
                         <span>{sourceDisplay.primary}</span>
@@ -1186,7 +1192,7 @@ export function RealtimeEventsPanel({
                       </div>
                     </div>
                   </td>
-                  <td>
+                  <td className={styles.realtimeModelColumn}>
                     <div
                       className={`${styles.primaryCell} ${styles.realtimeModelCell}`}
                       title={modelTooltipLines.join('\n')}
@@ -1316,12 +1322,6 @@ export function RealtimeEventsPanel({
                           {formatRealtimeCompactDuration(row.latencyMs, locale)}
                         </span>
                       </span>
-                    </div>
-                  </td>
-                  <td className={styles.realtimeTimeColumn}>
-                    <div className={styles.realtimeTimeCell}>
-                      <span className={styles.realtimeTimeLine}>{timeParts.date}</span>
-                      <span className={styles.realtimeTimeLine}>{timeParts.time}</span>
                     </div>
                   </td>
                   <td>
