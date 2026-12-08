@@ -103,3 +103,28 @@ export async function credentialQuotaRequest<T>(
   if (!response.ok) throw new Error(await quotaFailureCode(response));
   return response.json() as Promise<T>;
 }
+
+export interface QwenConsoleLoginResult {
+  started: boolean;
+  alreadyOpen?: boolean;
+  pid?: number;
+  consoleSite: string;
+}
+
+// Interactive Coding Plan console login only. Scheduled refresh stays silent.
+export async function startQwenConsoleLogin(
+  base: string,
+  managementKey: string,
+  signal?: AbortSignal
+): Promise<QwenConsoleLoginResult> {
+  const response = await fetch(`${base.replace(/\/$/, '')}/usage-service/qwen-console-login`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${managementKey}`, 'Content-Type': 'application/json' },
+    body: '{}',
+    signal,
+    cache: 'no-store',
+    redirect: 'error',
+  });
+  if (!response.ok) throw new Error('qwen_console_login_failed');
+  return response.json() as Promise<QwenConsoleLoginResult>;
+}

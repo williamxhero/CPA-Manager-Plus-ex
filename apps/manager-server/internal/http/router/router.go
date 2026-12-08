@@ -21,6 +21,7 @@ import (
 	providerautostatecontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/providerautostate"
 	providerkeyaliascontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/providerkeyalias"
 	proxycontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/proxy"
+	qwenconsolelogincontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/qwenconsolelogin"
 	quotacooldowncontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/quotacooldown"
 	quotasnapshotcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/quotasnapshot"
 	resourcecapabilitycontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/resourcecapability"
@@ -66,6 +67,8 @@ func New(appCtx *app.Context) http.Handler {
 	credentialQuotaHandler := &credentialquotacontroller.Handler{App: appCtx}
 	mux.HandleFunc("/usage-service/credential-quota", credentialQuotaHandler.Handle)
 	mux.HandleFunc("/usage-service/credential-quota/jobs/", credentialQuotaHandler.Handle)
+	qwenConsoleLoginHandler := &qwenconsolelogincontroller.Handler{App: appCtx}
+	mux.HandleFunc("/usage-service/qwen-console-login", middleware.WithCORS(appCtx.Config, qwenConsoleLoginHandler.Handle))
 	updates := &updatecheckcontroller.Handler{App: appCtx}
 	mux.HandleFunc("/usage-service/updates", middleware.WithCORS(appCtx.Config, updates.Handle))
 	mux.HandleFunc("/usage-service/updates/", middleware.WithCORS(appCtx.Config, updates.Handle))

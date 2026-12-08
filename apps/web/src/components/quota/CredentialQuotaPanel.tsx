@@ -5,6 +5,7 @@ import { refreshCredentialSource, type RefreshProgress } from '@/services/api/fu
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   credentialQuotaRequest,
+  startQwenConsoleLogin,
   type CredentialQuotaStatus,
   type QuotaWindows,
 } from '@/services/api/credentialQuota';
@@ -92,6 +93,23 @@ export function CredentialQuotaPanel({
     ? t(`accounts.quota_refresh_error_${failedCode}`, { defaultValue: '' })
     : '';
   const sourceReason = failureText || data?.reason;
+  const needsConsoleLogin = failedCode === 'not_logged_in';
+  const loginLaunch = useRef<string>('');
+  useEffect(() => {
+    if (!usable || !needsConsoleLogin || !base || !managementKey) return;
+    const key = `${base}|${managementKey}|${authIndex ?? ''}|${failedCode}`;
+    if (loginLaunch.current === key) return;
+    loginLaunch.current = key;
+    const abort = new AbortController();
+    void startQwenConsoleLogin(base, managementKey, abort.signal).catch(() => {
+      /* Keep the login control; launch failure is not a quota reading. */
+    });
+    return () => abort.abort();
+  }, [usable, needsConsoleLogin, base, managementKey, authIndex, failedCode]);
+  const launchConsoleLogin = () => {
+    if (!usable || !base || !managementKey) return;
+    void startQwenConsoleLogin(base, managementKey).catch(() => undefined);
+  };
   const refresh = async () => {
     if (!usable || !data || busy || current.current !== context) return;
     pending.current?.abort();
@@ -219,6 +237,11 @@ export function CredentialQuotaPanel({
           >
             {t(busy ? 'credential_policy.querying' : 'credential_policy.backend_refresh')}
           </Button>
+          {needsConsoleLogin && (
+            <Button variant="secondary" size="sm" type="button" onClick={launchConsoleLogin}>
+              {t('accounts.qwen_console_login')}
+            </Button>
+          )}
         </>
       )}
       {view.context === context && view.progress && (

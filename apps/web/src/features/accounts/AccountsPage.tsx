@@ -218,6 +218,7 @@ import {
   formatQuotaRefreshErrorMessage,
   resolveQuotaRefreshErrorCode,
 } from '@/features/accounts/model/quotaRefreshErrorMessage';
+import { startQwenConsoleLogin } from '@/services/api/credentialQuota';
 import {
   buildAccountQuotaWindowDefinitions,
   type AccountQuotaWindowDefinition,
@@ -8003,6 +8004,18 @@ function AccountsPageInner({
             (result): result is Extract<AccountQuotaRefreshOutcome, { status: 'error' }> =>
               result.status === 'error'
           );
+          if (
+            firstError &&
+            resolveQuotaRefreshErrorCode(firstError.error) === 'not_logged_in' &&
+            refreshable.some((row) => row.provider === QWEN_CONFIG.type) &&
+            featureAvailability.managerServiceBase &&
+            managementKey
+          ) {
+            void startQwenConsoleLogin(
+              featureAvailability.managerServiceBase,
+              managementKey
+            ).catch(() => undefined);
+          }
           const cooldownSyncFailed = !reloaded || currentResults.some(
             (result) => result.status === 'success' && result.cooldownSyncFailed === true
           );
@@ -8093,7 +8106,19 @@ function AccountsPageInner({
       quotaRefreshBatchRef.current = { connectionFingerprint, generation, promise: batchPromise };
       return batchPromise;
     },
-    [accountDisplayMode, backendCredentialQuota, connectionFingerprint, credentialEvidenceScopeEpoch, refreshQuotaForRow, showNotification, t, readCodexCooldownBaseline, reloadCooldownState]
+    [
+      accountDisplayMode,
+      backendCredentialQuota,
+      connectionFingerprint,
+      credentialEvidenceScopeEpoch,
+      featureAvailability.managerServiceBase,
+      managementKey,
+      refreshQuotaForRow,
+      showNotification,
+      t,
+      readCodexCooldownBaseline,
+      reloadCooldownState,
+    ]
   );
 
   const refreshAccountQuota = useCallback(
@@ -8130,6 +8155,17 @@ function AccountsPageInner({
         const rawName = row.accountLabel || row.fileName;
         const name = accountDisplayMode === 'full' ? rawName : maskQuotaAccountText(rawName);
         if (result.status === 'error') {
+          if (
+            row.provider === QWEN_CONFIG.type &&
+            resolveQuotaRefreshErrorCode(result.error) === 'not_logged_in' &&
+            featureAvailability.managerServiceBase &&
+            managementKey
+          ) {
+            void startQwenConsoleLogin(
+              featureAvailability.managerServiceBase,
+              managementKey
+            ).catch(() => undefined);
+          }
           showNotification(
             t('accounts.quota_refresh_failed', {
               name,
@@ -8166,7 +8202,18 @@ function AccountsPageInner({
         }
       }
     },
-    [accountDisplayMode, backendCredentialQuota, connectionFingerprint, credentialEvidenceScopeEpoch, refreshQuotaForRow, showNotification, syncRefreshedCodexModels, t]
+    [
+      accountDisplayMode,
+      backendCredentialQuota,
+      connectionFingerprint,
+      credentialEvidenceScopeEpoch,
+      featureAvailability.managerServiceBase,
+      managementKey,
+      refreshQuotaForRow,
+      showNotification,
+      syncRefreshedCodexModels,
+      t,
+    ]
   );
 
   const isManualQuotaRefreshing = (row: AccountRow): boolean =>

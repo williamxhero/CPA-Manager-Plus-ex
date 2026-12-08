@@ -6,8 +6,8 @@ import { CredentialQuotaPanel } from './CredentialQuotaPanel';
 // unknown producer code still falls back to the raw reason.
 const { translations } = vi.hoisted(() => ({
   translations: {
-    'accounts.quota_refresh_error_not_logged_in':
-      'Qwen console is not logged in. Run bl auth login --console, then refresh.',
+    'accounts.quota_refresh_error_not_logged_in': 'Qwen console is not logged in',
+    'accounts.qwen_console_login': 'Sign in',
   } as Record<string, string>,
 }));
 vi.mock('react-i18next', () => ({
@@ -298,9 +298,8 @@ it('localizes a bounded Qwen failure code and keeps an unknown code on the raw r
       <CredentialQuotaPanel base="http://manager" managementKey="test" authIndex="a" />
     );
   });
-  expect(JSON.stringify(renderer.toJSON())).toContain(
-    'Qwen console is not logged in. Run bl auth login --console, then refresh.'
-  );
+  expect(JSON.stringify(renderer.toJSON())).toContain('Qwen console is not logged in');
+  expect(JSON.stringify(renderer.toJSON())).toContain('Sign in');
   // A code outside the selected-source vocabulary invents no copy: the panel
   // keeps printing the raw producer reason it always printed.
   answer = failed('QUOTA_AUTH_ERROR');

@@ -54,7 +54,7 @@ describe('quotaRefreshErrorMessage', () => {
     const message = formatQuotaRefreshErrorMessage('not_logged_in', t as never);
     expect(message).toBe(en.accounts.quota_refresh_error_not_logged_in);
     expect(message).not.toBe('not_logged_in');
-    expect(message).toContain('bl auth login --console');
+    expect(message).toContain('Qwen console is not logged in');
   });
 
   it.each([
