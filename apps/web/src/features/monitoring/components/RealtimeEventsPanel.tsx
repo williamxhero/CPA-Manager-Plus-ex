@@ -132,7 +132,7 @@ const buildRealtimeClientSummary = (row: Pick<RealtimeLogRow, 'clientIp' | 'user
   const ip = formatReadableText(row.clientIp);
   const userAgent = formatReadableText(row.userAgent);
   if (!ip && !userAgent) return '';
-  return `(${ip})${userAgent}`;
+  return `(${ip}) ${userAgent}`;
 };
 
 const clampNumber = (value: number, min: number, max: number) =>
@@ -1374,7 +1374,9 @@ export function RealtimeEventsPanel({
                         title={sourceDisplay.requestMetadataTitle}
                       >
                         <summary className={styles.realtimeClientSummary}>
-                          {buildRealtimeClientSummary(row) || t('monitoring.column_client')}
+                          <span className={styles.realtimeClientSummaryText}>
+                            {buildRealtimeClientSummary(row) || t('monitoring.column_client')}
+                          </span>
                         </summary>
                         <div className={styles.realtimeClientCell}>
                           {sourceDisplay.requestMetadataTitle.split('\n').map((line) => (

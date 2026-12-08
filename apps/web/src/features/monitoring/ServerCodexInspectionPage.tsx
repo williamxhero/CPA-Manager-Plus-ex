@@ -11,7 +11,12 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
-import { readListPageSize, writeListPageSize } from '@/utils/listPageSize';
+import {
+  loadListPageSizes,
+  readListPageSize,
+  subscribeListPageSizes,
+  writeListPageSize,
+} from '@/utils/listPageSize';
 import { IconRefreshCw, IconShield, IconTrash2 } from '@/components/ui/icons';
 import { Input } from '@/components/ui/Input';
 import { Select, type SelectOption } from '@/components/ui/Select';
@@ -751,6 +756,21 @@ export function ServerCodexInspectionPage({
       CODEX_INSPECTION_RESULT_PAGE_SIZE_OPTIONS[0]
     )
   );
+
+  useEffect(() => {
+    void loadListPageSizes();
+    const sync = () =>
+      setResultPageSize((previous) =>
+        readListPageSize(
+          'serverCodexInspection.results',
+          CODEX_INSPECTION_RESULT_PAGE_SIZE_OPTIONS,
+          previous
+        )
+      );
+    sync();
+    return subscribeListPageSizes(sync);
+  }, []);
+
   const [logLevelFilter, setLogLevelFilter] = useState<InspectionLogLevelFilter>('all');
   const [executingResultIds, setExecutingResultIds] = useState<Set<number>>(() => new Set());
   const [executingAllActions, setExecutingAllActions] = useState(false);

@@ -44,7 +44,12 @@ import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { configApi, providersApi } from '@/services/api';
 import { apiClient } from '@/services/api/client';
 import type { ProviderMutationScope } from '@/services/api/providers';
-import { readListPageSize, writeListPageSize } from '@/utils/listPageSize';
+import {
+  loadListPageSizes,
+  readListPageSize,
+  subscribeListPageSizes,
+  writeListPageSize,
+} from '@/utils/listPageSize';
 import {
   autoStateDigest,
   getProviderAutoState,
@@ -235,6 +240,16 @@ export function AiProvidersPage() {
       PROVIDER_TABLE_DEFAULT_PAGE_SIZE
     )
   );
+
+  useEffect(() => {
+    void loadListPageSizes();
+    const sync = () =>
+      setPageSize((previous) =>
+        readListPageSize('aiProviders', PROVIDER_TABLE_PAGE_SIZE_OPTIONS, previous)
+      );
+    sync();
+    return subscribeListPageSizes(sync);
+  }, []);
 
   const disableControls = connectionStatus !== 'connected';
   const isSwitching = Boolean(configSwitchingKey);

@@ -338,6 +338,15 @@ function MainLayoutContent({ routeBase = '', demoMode = false }: MainLayoutProps
   }, []);
 
   useEffect(() => {
+    if (connectionStatus !== 'connected' || !apiBase || !managementKey) {
+      return;
+    }
+    void import('@/utils/listPageSize').then(({ loadListPageSizes }) => {
+      void loadListPageSizes();
+    });
+  }, [connectionStatus, apiBase, managementKey]);
+
+  useEffect(() => {
     if (!languageMenuOpen) {
       return;
     }

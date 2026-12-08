@@ -79,6 +79,12 @@ import {
   readQuotaRefreshIntervalMs,
 } from '@/utils/quota/refreshCadence';
 import { loadRuntimeControls, subscribeRuntimeControls } from '@/utils/quota/runtimeControls';
+import {
+  loadListPageSizes,
+  readListPageSize,
+  subscribeListPageSizes,
+  writeListPageSize,
+} from '@/utils/listPageSize';
 import { usePanelFeatureAvailability } from '@/hooks/usePanelFeatureAvailability';
 import { useResourceProtection } from '@/features/resourceProtection/resourceProtection';
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard';
@@ -1413,11 +1419,15 @@ function AccountsPageInner({
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
   const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
   const featureAvailability = usePanelFeatureAvailability();
-  const [initialUiState] = useState(() =>
-    workspaceNavigation
+  const [initialUiState] = useState(() => {
+    const base = workspaceNavigation
       ? (accountsWorkspaceState.read(workspaceGeneration) ?? DEFAULT_ACCOUNTS_WORKSPACE_UI_STATE)
-      : readAccountsWorkspaceUiState()
-  );
+      : readAccountsWorkspaceUiState();
+    return {
+      ...base,
+      pageSize: readListPageSize('accounts', [10, 20, 50], base.pageSize),
+    };
+  });
   const initialWorkspaceUiState = useRef(initialUiState);
   const initialWorkspaceUrlState = useRef(
     readAccountsWorkspaceUrlState(location.search, initialWorkspaceUiState.current)
@@ -2762,6 +2772,14 @@ function AccountsPageInner({
   useEffect(() => {
     void loadRuntimeControls().finally(() => setRuntimeControlsEpoch((value) => value + 1));
     return subscribeRuntimeControls(() => setRuntimeControlsEpoch((value) => value + 1));
+  }, []);
+
+  useEffect(() => {
+    void loadListPageSizes();
+    const sync = () =>
+      setPageSize((previous) => readListPageSize('accounts', [10, 20, 50], previous));
+    sync();
+    return subscribeListPageSizes(sync);
   }, []);
 
   useEffect(() => {
@@ -11825,6 +11843,7 @@ function AccountsPageInner({
         pageSizeOptions={PAGE_SIZE_OPTIONS.map((option) => Number(option.value))}
         onPageChange={setPage}
         onPageSizeChange={(nextPageSize) => {
+          writeListPageSize('accounts', nextPageSize, [10, 20, 50]);
           setPageSize(nextPageSize);
           setPage(1);
         }}

@@ -30,7 +30,12 @@ import {
   type CodexInspectionSession,
 } from '@/features/monitoring/codexInspection';
 import { Button } from '@/components/ui/Button';
-import { readListPageSize, writeListPageSize } from '@/utils/listPageSize';
+import {
+  loadListPageSizes,
+  readListPageSize,
+  subscribeListPageSizes,
+  writeListPageSize,
+} from '@/utils/listPageSize';
 import { CodexInspectionLogsPanel } from '@/features/monitoring/components/CodexInspectionLogsPanel';
 import { CodexInspectionResultsPanel } from '@/features/monitoring/components/CodexInspectionResultsPanel';
 import { CodexInspectionStatusPanel } from '@/features/monitoring/components/CodexInspectionStatusPanel';
@@ -162,6 +167,21 @@ export function CodexInspectionPage({
       CODEX_INSPECTION_RESULT_PAGE_SIZE_OPTIONS[0]
     )
   );
+
+  useEffect(() => {
+    void loadListPageSizes();
+    const sync = () =>
+      setResultPageSize((previous) =>
+        readListPageSize(
+          'codexInspection.results',
+          CODEX_INSPECTION_RESULT_PAGE_SIZE_OPTIONS,
+          previous
+        )
+      );
+    sync();
+    return subscribeListPageSizes(sync);
+  }, []);
+
   const [codexReauthTarget, setCodexReauthTarget] = useState<CodexReauthTarget | null>(null);
   const logCounterRef = useRef(initialLastRun?.logs.length ?? 0);
   const sessionRef = useRef<CodexInspectionSession | null>(null);

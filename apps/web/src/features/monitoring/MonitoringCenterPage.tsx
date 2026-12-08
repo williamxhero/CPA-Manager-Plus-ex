@@ -51,7 +51,12 @@ import {
   type AccountSortState,
   type MonitoringAccountOverviewMode,
 } from '@/features/monitoring/accountOverviewState';
-import { readListPageSize, writeListPageSize } from '@/utils/listPageSize';
+import {
+  loadListPageSizes,
+  readListPageSize,
+  subscribeListPageSizes,
+  writeListPageSize,
+} from '@/utils/listPageSize';
 import {
   buildMonitoringAccountQuotaTargetsByRowId,
   type MonitoringAccountQuotaTarget,
@@ -410,12 +415,28 @@ function MonitoringCenterView({
       ACCOUNT_OVERVIEW_TABLE_PAGE_SIZE_OPTIONS,
       DEFAULT_ACCOUNT_PAGE_SIZE
     ),
-    card: initialAccountOverviewUiState.current.cardPagination.pageSize,
+    card: readListPageSize(
+      'monitoring.accounts.card',
+      ACCOUNT_OVERVIEW_CARD_PAGE_SIZE_OPTIONS,
+      initialAccountOverviewUiState.current.cardPagination.pageSize
+    ),
   }));
   const [apiKeyPage, setApiKeyPage] = useState(1);
-  const [apiKeyPageSize, setApiKeyPageSize] = useState<number>(initialView.ui.apiKeyPageSize);
+  const [apiKeyPageSize, setApiKeyPageSize] = useState<number>(() =>
+    readListPageSize(
+      'monitoring.apiKeys',
+      ACCOUNT_OVERVIEW_TABLE_PAGE_SIZE_OPTIONS,
+      initialView.ui.apiKeyPageSize
+    )
+  );
   const [realtimePage, setRealtimePage] = useState(1);
-  const [realtimePageSize, setRealtimePageSize] = useState(initialView.ui.realtimePageSize);
+  const [realtimePageSize, setRealtimePageSize] = useState(() =>
+    readListPageSize(
+      'monitoring.realtime',
+      [10, 50, 100, 150, 300],
+      initialView.ui.realtimePageSize
+    )
+  );
   const focusSnapshotRef = useRef<FocusSnapshot | null>(null);
   const previousAccountPageResetStateRef = useRef<AccountOverviewPageResetState | null>(null);
   const accountQuotaStatesByRowIdRef = useRef<Record<string, AccountQuotaState>>({});
@@ -833,6 +854,32 @@ function MonitoringCenterView({
   useEffect(() => {
     accountQuotaStatesByRowIdRef.current = accountQuotaStatesByRowId;
   }, [accountQuotaStatesByRowId]);
+
+  useEffect(() => {
+    void loadListPageSizes();
+    const sync = () => {
+      setAccountPageSizeByMode((previous) => ({
+        table: readListPageSize(
+          'monitoring.accounts.table',
+          ACCOUNT_OVERVIEW_TABLE_PAGE_SIZE_OPTIONS,
+          previous.table
+        ),
+        card: readListPageSize(
+          'monitoring.accounts.card',
+          ACCOUNT_OVERVIEW_CARD_PAGE_SIZE_OPTIONS,
+          previous.card
+        ),
+      }));
+      setApiKeyPageSize((previous) =>
+        readListPageSize('monitoring.apiKeys', ACCOUNT_OVERVIEW_TABLE_PAGE_SIZE_OPTIONS, previous)
+      );
+      setRealtimePageSize((previous) =>
+        readListPageSize('monitoring.realtime', [10, 50, 100, 150, 300], previous)
+      );
+    };
+    sync();
+    return subscribeListPageSizes(sync);
+  }, []);
 
   useEffect(() => {
     writeAccountOverviewUiState({
@@ -1746,13 +1793,13 @@ function MonitoringCenterView({
   const handleAccountPageSizeChange = useCallback(
     (pageSize: number) => {
       const nextSize = normalizeAccountOverviewPageSize(pageSize, accountOverviewMode);
-      if (accountOverviewMode === 'table') {
-        writeListPageSize(
-          'monitoring.accounts.table',
-          nextSize,
-          ACCOUNT_OVERVIEW_TABLE_PAGE_SIZE_OPTIONS
-        );
-      }
+      writeListPageSize(
+        accountOverviewMode === 'table' ? 'monitoring.accounts.table' : 'monitoring.accounts.card',
+        nextSize,
+        accountOverviewMode === 'table'
+          ? ACCOUNT_OVERVIEW_TABLE_PAGE_SIZE_OPTIONS
+          : ACCOUNT_OVERVIEW_CARD_PAGE_SIZE_OPTIONS
+      );
       setAccountPageSizeByMode((previous) => ({
         ...previous,
         [accountOverviewMode]: nextSize,
@@ -1763,11 +1810,14 @@ function MonitoringCenterView({
   );
 
   const handleApiKeyPageSizeChange = useCallback((pageSize: number) => {
-    setApiKeyPageSize(normalizeAccountOverviewPageSize(pageSize, 'table'));
+    const nextSize = normalizeAccountOverviewPageSize(pageSize, 'table');
+    writeListPageSize('monitoring.apiKeys', nextSize, ACCOUNT_OVERVIEW_TABLE_PAGE_SIZE_OPTIONS);
+    setApiKeyPageSize(nextSize);
     setApiKeyPage(1);
   }, []);
 
   const handleRealtimePageSizeChange = useCallback((pageSize: number) => {
+    writeListPageSize('monitoring.realtime', pageSize, [10, 50, 100, 150, 300]);
     setRealtimePageSize(pageSize);
     setRealtimePage(1);
   }, []);

@@ -674,7 +674,8 @@ describe('RealtimeEventsPanel', () => {
     expect(maskedMarkup).toContain(`class="${styles.realtimeClientEmpty}"`);
     expect(fullMarkup).toContain(`class="${styles.realtimeClientDetails}"`);
     expect(fullMarkup).toContain(`class="${styles.realtimeClientSummary}"`);
-    expect(fullMarkup).toContain('(192.0.2.10)test-client/1.0');
+    expect(fullMarkup).toContain(`class="${styles.realtimeClientSummaryText}"`);
+    expect(fullMarkup).toContain('(192.0.2.10) test-client/1.0');
     expect(fullMarkup).not.toMatch(/<details[^>]*\sopen[=\s>]/);
     expect(fullMarkup).toContain(`class="${styles.realtimeClientCell}"`);
     expect(fullMarkup).toContain('Client IP: 192.0.2.10');
