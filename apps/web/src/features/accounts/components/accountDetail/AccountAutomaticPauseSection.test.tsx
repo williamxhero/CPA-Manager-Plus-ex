@@ -1,11 +1,15 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { formatTimestamp } from '@/features/accounts/model/accountsPagePresentation';
 import type { AccountDetailViewModel } from '@/features/accounts/model/accountDetailViewModel';
-import type { AccountAutomaticPauseRead } from '@/features/accounts/model/accountAutomaticPause';
-import type { CredentialPolicyStatus } from '@/services/api/credentialPolicy';
+import {
+  buildAccountAutomaticPauseEvidence,
+  buildAccountAutomaticPausePresentation,
+  type AccountAutomaticPausePresentation,
+} from '@/features/accounts/model/accountAutomaticPause';
 import { AccountAutomaticPauseSection } from './AccountAutomaticPauseSection';
 import { AccountOverviewTab } from './AccountOverviewTab';
+import styles from '@/features/accounts/AccountsPage.module.scss';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -40,10 +44,10 @@ const readText = (value: unknown): string => {
 
 const treeText = (renderer: ReactTestRenderer) => readText(renderer.toJSON());
 
-const renderSection = async (read: AccountAutomaticPauseRead) => {
+const renderSection = async (presentation: AccountAutomaticPausePresentation) => {
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(<AccountAutomaticPauseSection read={read} />);
+    renderer = create(<AccountAutomaticPauseSection presentation={presentation} />);
   });
   return renderer;
 };
@@ -60,40 +64,53 @@ const rendersNoControls = (renderer: ReactTestRenderer) => {
   return interactive.length === 0 && switches.length === 0;
 };
 
-const findHint = (renderer: ReactTestRenderer, hintKey: string) =>
-  renderer.root.findAll((node) => node.props.title === hintKey);
+const onPresentation = () =>
+  buildAccountAutomaticPausePresentation(
+    buildAccountAutomaticPauseEvidence({
+      healthStatus: 'available',
+      healthLabelKey: 'accounts.health_available',
+      observedAtMs: null,
+      restoreAtMs: null,
+      nextReviewAtMs: null,
+    })
+  );
 
-const makeStatus = (overrides: Partial<CredentialPolicyStatus> = {}): CredentialPolicyStatus =>
-  ({
-    subjectId: 'subject-1',
-    bindingCurrent: true,
-    enabled: true,
-    generation: 1,
-    owner: 'manager',
-    state: 'armed',
-    reason: 'policy_enabled',
-    availability: { state: 'available', reason: 'current_source_gate_ready' },
-    queryAvailability: { state: 'available', reason: 'verified_selected_key_evidence' },
-    applied: false,
-    ...overrides,
-  }) as CredentialPolicyStatus;
+const offPresentation = (overrides?: {
+  observedAtMs?: number | null;
+  restoreAtMs?: number | null;
+}) =>
+  buildAccountAutomaticPausePresentation(
+    buildAccountAutomaticPauseEvidence({
+      healthStatus: 'monthly_exhausted',
+      healthLabelKey: 'accounts.health_monthly_exhausted',
+      observedAtMs: overrides?.observedAtMs ?? 1_700_000_000_000,
+      restoreAtMs: overrides?.restoreAtMs ?? 1_800_000_000_000,
+      nextReviewAtMs: 1_750_000_000_000,
+    })
+  );
 
-const makeDetailView = (): AccountDetailViewModel =>
+const makeDetailView = (
+  automaticPause: AccountAutomaticPausePresentation
+): AccountDetailViewModel =>
   ({
     health: { tooltipKey: 'accounts.health_tip_raw', tooltipParams: {}, resetAtMs: null },
     overview: {
       decision: {
-        status: 'unknown',
-        labelKey: 'accounts.health_status_unknown',
-        reasonKey: 'accounts.health_detail_unknown',
+        status: 'available',
+        labelKey: 'accounts.health_available',
+        reasonKey: 'accounts.health_reason_available',
         reasonParams: {},
         basisLabelKey: 'accounts.detail_overview_basis_credential_state',
         observedAtMs: null,
       },
       capacity: {
-        kind: 'remaining',
+        kind: 'percent',
         statusLabelKey: 'accounts.detail_overview_capacity_missing',
         remainingPercent: null,
+        availableGroupCount: null,
+        totalGroupCount: null,
+        hasData: false,
+        descriptionKey: 'accounts.detail_overview_capacity_missing',
         fields: [],
       },
       credential: {
@@ -101,188 +118,67 @@ const makeDetailView = (): AccountDetailViewModel =>
         sourceLabelKey: 'accounts.credential_source_local',
         fields: [],
       },
-      recentStatus: { recentRequests: [], statusMessage: '' },
+      recentStatus: {
+        success: 0,
+        failure: 0,
+        successRate: null,
+        recentRequests: [],
+        statusMessage: '',
+      },
       activity: {
         scope: 'recent_snapshot',
+        scopeDays: null,
         metrics: [],
         sourceLabelKey: 'accounts.detail_overview_activity_scope_recent',
         hasActivity: false,
         emptyStateKey: 'accounts.detail_overview_activity_empty_recent',
       },
       attention: null,
+      automaticPause,
     },
     quota: { cooldown: null },
   }) as unknown as AccountDetailViewModel;
 
 describe('AccountAutomaticPauseSection', () => {
-  const fetchMock = vi.fn();
-
-  beforeEach(() => {
-    fetchMock.mockReset();
-    vi.stubGlobal('fetch', fetchMock);
-  });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
-  it('shows a reading state before the drawer has an answer, with no controls', async () => {
-    const renderer = await renderSection({ kind: 'reading' });
+  it('presents auto-on immediately with no controls and no hint copy', async () => {
+    const renderer = await renderSection(onPresentation());
     const text = treeText(renderer);
+    const section = renderer.root.findByType('section');
+    const badge = section.findAll(
+      (node) =>
+        typeof node.props.className === 'string' &&
+        node.props.className.includes(styles.badgeGood)
+    );
     expect(text).toContain('accounts.detail_overview_auto_pause_title');
-    expect(text).toContain('accounts.detail_overview_auto_pause_state_reading');
-    expect(findHint(renderer, 'accounts.detail_overview_auto_pause_reading_hint')).not.toHaveLength(
-      0
-    );
+    expect(text).toContain('accounts.detail_overview_auto_pause_state_on');
+    expect(text).toContain('accounts.detail_overview_auto_pause_reason_normal');
+    expect(text).not.toContain('accounts.detail_overview_auto_pause_state_reading');
+    expect(text).not.toContain('accounts.detail_overview_auto_pause_reading_hint');
+    expect(section.props.className).toBe(styles.overviewDecisionCard);
+    expect(section.props['data-overview-auto-pause']).toBe('on');
+    expect(badge).toHaveLength(1);
     expect(rendersNoControls(renderer)).toBe(true);
     renderer.unmount();
   });
 
-  it('never reads on its own: the drawer owns the only policy request', async () => {
-    const renderer = await renderSection({ kind: 'ready', status: makeStatus() });
-    expect(fetchMock).not.toHaveBeenCalled();
-    renderer.unmount();
-  });
-
-  it('presents a participating credential with an explicit unjudged time and no schedule', async () => {
-    const renderer = await renderSection({ kind: 'ready', status: makeStatus() });
-    const text = treeText(renderer);
-    expect(text).toContain('accounts.detail_overview_auto_pause_state_active');
-    expect(text).toContain('accounts.auto_pause_reason_policy_enabled');
-    expect(text).toContain('accounts.detail_overview_auto_pause_observed_missing');
-    expect(text).toContain('accounts.detail_overview_auto_pause_next_review_missing');
-    expect(findHint(renderer, 'accounts.detail_overview_auto_pause_active_hint')).not.toHaveLength(0);
-    expect(rendersNoControls(renderer)).toBe(true);
-    renderer.unmount();
-  });
-
-  it('presents an applied pause with its backend reason and real times', async () => {
+  it('presents monthly auto-off with restore time', async () => {
     const observedAtMs = 1_700_000_000_000;
-    const nextReviewAtMs = 1_700_000_600_000;
-    const renderer = await renderSection({
-      kind: 'ready',
-      status: makeStatus({
-        applied: true,
-        operation: {
-          reason: 'current_gate_confirmed',
-          action: 'pause',
-          currentApplied: true,
-        } as never,
-        observedAtMs,
-        nextReviewAtMs,
-      }),
-    });
+    const restoreAtMs = 1_800_000_000_000;
+    const renderer = await renderSection(offPresentation({ observedAtMs, restoreAtMs }));
     const text = treeText(renderer);
-    expect(text).toContain('accounts.detail_overview_auto_pause_state_paused');
-    expect(text).toContain('accounts.auto_pause_reason_current_gate_confirmed');
-    expect(text).toContain(formatTimestamp(observedAtMs, 'en'));
-    expect(text).toContain(formatTimestamp(nextReviewAtMs, 'en'));
-    expect(text).not.toContain('accounts.detail_overview_auto_pause_observed_missing');
-    expect(text).not.toContain('accounts.detail_overview_auto_pause_next_review_missing');
-    expect(findHint(renderer, 'accounts.detail_overview_auto_pause_paused_hint')).not.toHaveLength(0);
-    renderer.unmount();
-  });
-
-  it('shows an unknown reason verbatim instead of leaving the row blank', async () => {
-    const renderer = await renderSection({
-      kind: 'ready',
-      status: makeStatus({
-        applied: true,
-        operation: { reason: 'gate_future_reason', action: 'pause' } as never,
-      }),
-    });
-    expect(treeText(renderer)).toContain('gate_future_reason');
-    renderer.unmount();
-  });
-
-  it('never presents a confirmed clear as an applied pause', async () => {
-    const renderer = await renderSection({
-      kind: 'ready',
-      status: makeStatus({
-        applied: true,
-        operation: {
-          reason: 'current_gate_confirmed',
-          action: 'clear',
-          currentApplied: true,
-        } as never,
-      }),
-    });
-    const text = treeText(renderer);
-    expect(text).not.toContain('accounts.detail_overview_auto_pause_state_paused');
-    expect(findHint(renderer, 'accounts.detail_overview_auto_pause_paused_hint')).toHaveLength(0);
-    expect(text).toContain('accounts.detail_overview_auto_pause_state_active');
-    renderer.unmount();
-  });
-
-  it('names an always-on credential that has no separate policy record', async () => {
-    const renderer = await renderSection({
-      kind: 'ready',
-      status: makeStatus({
-        reason: '',
-        legacyMigration: { state: 'default_off', reason: 'no_proven_per_subject_legacy_intent' },
-      }),
-    });
-    const text = treeText(renderer);
-    expect(text).toContain('accounts.detail_overview_auto_pause_state_no_record');
-    expect(text).toContain('accounts.auto_pause_reason_no_policy_record');
-    expect(findHint(renderer, 'accounts.detail_overview_auto_pause_no_record_hint')).not.toHaveLength(
-      0
+    const section = renderer.root.findByType('section');
+    const badge = section.findAll(
+      (node) =>
+        typeof node.props.className === 'string' &&
+        node.props.className.includes(styles.badgeBad)
     );
-    expect(text).not.toContain('accounts.detail_overview_auto_pause_state_unavailable');
-    expect(text).not.toContain('accounts.detail_overview_auto_pause_state_active');
-    expect(renderer.root.findByType('section').props['data-overview-auto-pause']).toBe('no_record');
-    renderer.unmount();
-  });
-
-  it('still reports a real pause for a credential without a policy record', async () => {
-    const renderer = await renderSection({
-      kind: 'ready',
-      status: makeStatus({
-        applied: true,
-        legacyMigration: { state: 'default_off', reason: 'no_proven_per_subject_legacy_intent' },
-        operation: {
-          reason: 'current_gate_confirmed',
-          action: 'pause',
-          currentApplied: true,
-        } as never,
-      }),
-    });
-    expect(treeText(renderer)).toContain('accounts.detail_overview_auto_pause_state_paused');
-    renderer.unmount();
-  });
-
-  it('says the state is unreadable when the capability is unavailable', async () => {
-    const renderer = await renderSection({
-      kind: 'ready',
-      status: makeStatus({ availability: { state: 'unavailable', reason: 'gate_core_unavailable' } }),
-    });
-    const text = treeText(renderer);
-    expect(text).toContain('accounts.detail_overview_auto_pause_state_unavailable');
-    expect(text).toContain('accounts.auto_pause_reason_gate_core_unavailable');
-    expect(text).not.toContain('accounts.detail_overview_auto_pause_state_active');
-    expect(text).not.toContain('accounts.detail_overview_auto_pause_state_paused');
-    expect(
-      findHint(renderer, 'accounts.detail_overview_auto_pause_unavailable_hint')
-    ).not.toHaveLength(0);
-    renderer.unmount();
-  });
-
-  it('turns a failed read into unreadable state without throwing or flashing empty', async () => {
-    const renderer = await renderSection({ kind: 'failed' });
-    const text = treeText(renderer);
-    expect(text).toContain('accounts.detail_overview_auto_pause_state_unavailable');
-    expect(text).toContain('accounts.auto_pause_reason_panel_read_failed');
-    expect(text).toContain('accounts.detail_overview_auto_pause_observed_missing');
-    expect(text).toContain('accounts.detail_overview_auto_pause_next_review_missing');
-    renderer.unmount();
-  });
-
-  it('reports a missing identity when the drawer has no auth index', async () => {
-    const renderer = await renderSection({ kind: 'missing' });
-    expect(fetchMock).not.toHaveBeenCalled();
-    const text = treeText(renderer);
-    expect(text).toContain('accounts.detail_overview_auto_pause_state_unavailable');
-    expect(text).toContain('accounts.auto_pause_reason_panel_identity_unavailable');
+    expect(text).toContain('accounts.detail_overview_auto_pause_state_off');
+    expect(text).toContain('accounts.health_monthly_exhausted');
+    expect(text).toContain(formatTimestamp(observedAtMs, 'en'));
+    expect(text).toContain(formatTimestamp(restoreAtMs, 'en'));
+    expect(section.props.className).toBe(styles.overviewDecisionCard);
+    expect(section.props['data-overview-auto-pause']).toBe('off');
+    expect(badge).toHaveLength(1);
     renderer.unmount();
   });
 
@@ -291,27 +187,16 @@ describe('AccountAutomaticPauseSection', () => {
     await act(async () => {
       renderer = create(
         <AccountOverviewTab
-          detailView={makeDetailView()}
+          detailView={makeDetailView(offPresentation())}
           getHealthStatusClass={() => ''}
           onSelectTab={() => {}}
-          automaticPauseRead={{
-            kind: 'ready',
-            status: makeStatus({
-              applied: true,
-              operation: {
-                reason: 'current_gate_confirmed',
-                action: 'pause',
-              } as never,
-            }),
-          }}
         />
       );
     });
     const text = treeText(renderer);
     expect(text).toContain('accounts.credential_status_manual_disabled');
-    expect(text).toContain('accounts.detail_overview_auto_pause_state_paused');
-    expect(text).toContain('accounts.auto_pause_reason_current_gate_confirmed');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(text).toContain('accounts.detail_overview_auto_pause_state_off');
+    expect(text).toContain('accounts.health_monthly_exhausted');
     renderer.unmount();
   });
 });

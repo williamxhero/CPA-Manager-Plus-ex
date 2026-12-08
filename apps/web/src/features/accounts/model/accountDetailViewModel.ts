@@ -17,6 +17,11 @@ import { isCodexMainQuotaWindow } from '@/utils/quota/codexQuota';
 import { sumRecentRequests, type RecentRequestBucket } from '@/utils/recentRequests';
 import type { AccountRow } from './accountRows';
 import {
+  buildAccountAutomaticPauseEvidence,
+  buildAccountAutomaticPausePresentation,
+  type AccountAutomaticPausePresentation,
+} from './accountAutomaticPause';
+import {
   buildAccountListItem,
   getRecommendationActionLabelKey,
   type AccountListHealthStatusKey,
@@ -281,6 +286,8 @@ export interface AccountDetailOverviewAttention {
   targetTab: AccountDetailOverviewTargetTab;
 }
 
+export type AccountDetailOverviewAutomaticPause = AccountAutomaticPausePresentation;
+
 export interface AccountDetailViewModel {
   selectionKey: string;
   identity: {
@@ -313,6 +320,7 @@ export interface AccountDetailViewModel {
     recentStatus: AccountDetailOverviewRecentStatus;
     activity: AccountDetailOverviewActivity;
     attention: AccountDetailOverviewAttention | null;
+    automaticPause: AccountDetailOverviewAutomaticPause;
   };
   quota: {
     statusLabelKey: string;
@@ -835,6 +843,61 @@ const getQuotaObservedAtMs = (row: AccountRow): number | null => {
   return row.quota.source === 'observed-header'
     ? (row.quota.observedAtMs ?? row.quota.fetchedAtMs ?? null)
     : (row.quota.fetchedAtMs ?? row.quota.observedAtMs ?? null);
+};
+
+const earliestFutureResetAtMs = (
+  windows: AccountDetailQuotaWindowInput[],
+  nowMs = Date.now()
+): number | null => {
+  let earliest: number | null = null;
+  for (const window of windows) {
+    const resetAtMs = readTimestampCandidate(window.resetAtMs);
+    if (resetAtMs === null || resetAtMs <= nowMs) continue;
+    if (earliest === null || resetAtMs < earliest) earliest = resetAtMs;
+  }
+  return earliest;
+};
+
+const readTimestampCandidate = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 8_640_000_000_000_000
+    ? value
+    : null;
+
+const exhaustedWindowRestoreAtMs = (
+  windows: AccountDetailQuotaWindowInput[]
+): number | null => {
+  let latest: number | null = null;
+  for (const window of windows) {
+    if ((window.remainingPercent ?? 100) > 0) continue;
+    const resetAtMs = readTimestampCandidate(window.resetAtMs);
+    if (resetAtMs === null) continue;
+    if (latest === null || resetAtMs > latest) latest = resetAtMs;
+  }
+  return latest;
+};
+
+const buildOverviewAutomaticPause = (
+  listItem: AccountListPresentationItem,
+  overviewDecision: AccountDetailOverviewDecision,
+  quotaWindows: AccountDetailQuotaWindowInput[],
+  quotaCooldown: QuotaCooldownInfo | null
+): AccountDetailOverviewAutomaticPause => {
+  const restoreAtMs =
+    listItem.health.resetAtMs ??
+    quotaCooldown?.recoverAtMs ??
+    exhaustedWindowRestoreAtMs(quotaWindows) ??
+    listItem.quota.resetAtMs ??
+    null;
+  const nextReviewAtMs = earliestFutureResetAtMs(quotaWindows) ?? listItem.quota.resetAtMs;
+  return buildAccountAutomaticPausePresentation(
+    buildAccountAutomaticPauseEvidence({
+      healthStatus: listItem.health.status,
+      healthLabelKey: listItem.health.labelKey,
+      observedAtMs: overviewDecision.observedAtMs ?? listItem.health.observedAtMs,
+      restoreAtMs,
+      nextReviewAtMs,
+    })
+  );
 };
 
 const getObservedHeaderAtMs = (row: AccountRow): number | null => row.quota.observedAtMs ?? null;
@@ -1563,13 +1626,10 @@ export const buildAccountDetailViewModel = (
     requestEvidence
   );
   const overviewDecision = buildOverviewDecision(row, listItem, quotaCooldown);
+  const overviewQuotaWindows = row.provider === 'xai' ? quotaWindows : accountQuotaWindows;
   const overview = {
     decision: overviewDecision,
-    capacity: buildOverviewCapacity(
-      row,
-      row.provider === 'xai' ? quotaWindows : accountQuotaWindows,
-      listItem
-    ),
+    capacity: buildOverviewCapacity(row, overviewQuotaWindows, listItem),
     credential: buildOverviewCredential(row, options.codexQuota, options.t),
     recentStatus: buildOverviewRecentStatus(
       row,
@@ -1578,6 +1638,12 @@ export const buildAccountDetailViewModel = (
     ),
     activity: buildOverviewActivity(row, value),
     attention: buildOverviewAttention(recommendation, actionCandidates),
+    automaticPause: buildOverviewAutomaticPause(
+      listItem,
+      overviewDecision,
+      overviewQuotaWindows,
+      quotaCooldown
+    ),
   };
   const diagnosticConclusion = buildDiagnosticConclusion(
     row,

@@ -9,6 +9,34 @@ import {
 } from './credentialQuotaListWindows';
 import type { CodexQuotaState } from '@/types';
 
+describe('OpenCode host quota windows', () => {
+  it('keeps absolute resetAt as cycleEndMs so detail overview can show restore time', () => {
+    const windows = credentialQuotaListWindows(
+      JSON.stringify({
+        windows: [
+          {
+            name: 'monthly',
+            usedPercent: 100,
+            remainingFraction: 0,
+            resetAt: '2026-12-13T00:27:12Z',
+            sourceStatus: 'rate-limited',
+          },
+        ],
+      }),
+      'opencode-go',
+      5_000
+    );
+    expect(windows).toHaveLength(1);
+    expect(windows[0]).toMatchObject({
+      source: 'opencode-go',
+      kind: 'monthly',
+      remainingPercent: 0,
+      resetAtMs: Date.parse('2026-12-13T00:27:12Z'),
+      cycleEndMs: Date.parse('2026-12-13T00:27:12Z'),
+    });
+  });
+});
+
 describe('Antigravity host quota windows', () => {
   it('preserves group and duration without claiming complete model coverage', () => {
     const windows = credentialQuotaListWindows(

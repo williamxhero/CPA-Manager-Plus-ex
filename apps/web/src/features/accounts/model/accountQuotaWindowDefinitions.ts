@@ -124,7 +124,7 @@ export const buildAccountQuotaWindowDefinitions = (
         quotaProgressObservedAtMs: window.quotaProgressObservedAtMs ?? null,
         boundaryAccuracy,
         cycleStartMs: window.cycleStartMs ?? null,
-        cycleEndMs: window.cycleEndMs ?? null,
+        cycleEndMs: window.cycleEndMs ?? window.resetAtMs ?? null,
         durationSeconds: window.limitWindowSeconds,
         remainingPercent: window.remainingPercent,
         usedPercent: window.usedPercent,

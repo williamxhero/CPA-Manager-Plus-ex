@@ -28,7 +28,6 @@ import type {
 } from '@/features/usage-analytics/usageAnalyticsPresentation';
 import { statusBarDataFromRecentRequests } from '@/utils/recentRequests';
 import { AccountAutomaticPauseSection } from './AccountAutomaticPauseSection';
-import type { AccountAutomaticPauseRead } from '@/features/accounts/model/accountAutomaticPause';
 import { AccountDetailFieldValue } from './AccountDetailFieldList';
 import { AccountOverviewFieldGrid } from './AccountOverviewFieldGrid';
 import styles from '@/features/accounts/AccountsPage.module.scss';
@@ -37,9 +36,7 @@ interface AccountOverviewTabProps {
   detailView: AccountDetailViewModel;
   getHealthStatusClass: (status: AccountListHealthStatusKey) => string;
   onSelectTab: (tab: AccountDetailOverviewTargetTab) => void;
-  automaticPauseRead: AccountAutomaticPauseRead;
 }
-
 type ActivityCardPresentation = Pick<UsageSummaryCard, 'accent' | 'icon' | 'variant'>;
 
 const activityCardPresentations: Record<string, ActivityCardPresentation> = {
@@ -89,11 +86,10 @@ const getActivityMetricTone = (metric: AccountDetailField): UsageSummaryCardTone
 export function AccountOverviewTab({
   detailView,
   getHealthStatusClass,
-  automaticPauseRead,
 }: AccountOverviewTabProps) {
   const { t, i18n } = useTranslation();
-  const { decision, capacity, credential, recentStatus, activity, attention } = detailView.overview;
-  const recentStatusData = statusBarDataFromRecentRequests(recentStatus.recentRequests);
+  const { decision, capacity, credential, recentStatus, activity, attention, automaticPause } =
+    detailView.overview;  const recentStatusData = statusBarDataFromRecentRequests(recentStatus.recentRequests);
   const hasRecentRequests = recentStatusData.totalSuccess + recentStatusData.totalFailure > 0;
   const hasStatusMessage = Boolean(recentStatus.statusMessage);
   const activityScopeLabel =
@@ -177,7 +173,7 @@ export function AccountOverviewTab({
         </div>
       </section>
 
-      <AccountAutomaticPauseSection read={automaticPauseRead} />
+      <AccountAutomaticPauseSection presentation={automaticPause} />
 
       <section
         className={styles.overviewRecentStatusCard}

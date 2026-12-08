@@ -4272,7 +4272,7 @@ describe('AccountsPage replacement flows', () => {
     expect(requested.filter((url) => url.includes('view=intents'))).toHaveLength(0);
   });
 
-  it('reads the credential policy once when the overview opens, never while the list renders', async () => {
+  it('shows overview automatic pause from local health without reading credential policy', async () => {
     const requested: string[] = [];
     vi.stubGlobal('fetch', async (url: string) => {
       requested.push(String(url));
@@ -4292,113 +4292,11 @@ describe('AccountsPage replacement flows', () => {
       findHostButtonByText(renderer, 'accounts.detail_tab_overview').props.onClick();
     });
     await flushPromises();
-    expect(policyReads()).toEqual([
-      'http://manager.local:18317/usage-service/credential-policy?authIndex=auth-1',
-    ]);
-    expect(treeText(renderer)).toContain('accounts.detail_overview_auto_pause_state_unavailable');
-
-    await act(async () => {
-      findHostButtonByText(renderer, 'accounts.detail_tab_quota').props.onClick();
-    });
-    await flushPromises();
-    await act(async () => {
-      findHostButtonByText(renderer, 'accounts.detail_tab_overview').props.onClick();
-    });
-    await flushPromises();
-    expect(policyReads()).toEqual([
-      'http://manager.local:18317/usage-service/credential-policy?authIndex=auth-1',
-    ]);
-    expect(treeText(renderer)).toContain('accounts.detail_overview_auto_pause_state_unavailable');
-
-    await act(async () => {
-      renderer.root.findByType(Drawer).props.onClose();
-    });
-    await flushPromises();
-    expect(policyReads()).toHaveLength(1);
-
-    // A closed drawer owns nothing: reopening is a new read, and the tab switch
-    // inside that second open still must not read again.
-    await act(async () => {
-      findSettingsButtonByName(renderer, 'codex.json').props.onClick();
-    });
-    await flushPromises();
-    expect(policyReads()).toHaveLength(2);
-    await act(async () => {
-      findHostButtonByText(renderer, 'accounts.detail_tab_overview').props.onClick();
-    });
-    await flushPromises();
-    expect(policyReads()).toHaveLength(2);
-    expect(treeText(renderer)).toContain('accounts.detail_overview_auto_pause_state_unavailable');
-  });
-
-  it('never shows a previous open policy answer after the drawer reopens', async () => {
-    const requested: string[] = [];
-    let paused = true;
-    vi.stubGlobal('fetch', async (url: string) => {
-      const target = String(url);
-      requested.push(target);
-      if (!target.includes('/usage-service/credential-policy?authIndex=')) {
-        return Response.json({});
-      }
-      return paused
-        ? Response.json({
-            subjectId: 'subject-1',
-            bindingCurrent: true,
-            enabled: true,
-            generation: 1,
-            state: 'armed',
-            reason: 'policy_enabled',
-            availability: { state: 'available', reason: 'current_source_gate_ready' },
-            applied: true,
-            operation: {
-              state: 'applied',
-              action: 'pause',
-              currentApplied: true,
-              receiptConfirmed: true,
-              reason: 'current_gate_confirmed',
-            },
-          })
-        : Response.json({
-            subjectId: 'subject-1',
-            bindingCurrent: true,
-            enabled: true,
-            generation: 1,
-            state: 'armed',
-            reason: 'policy_enabled',
-            availability: { state: 'available', reason: 'current_source_gate_ready' },
-            applied: false,
-          });
-    });
-    const policyReads = () =>
-      requested.filter((url) => url.includes('/usage-service/credential-policy?authIndex='));
-
-    const renderer = await renderAccountsPage();
-    await flushPromises();
-    await act(async () => {
-      findSettingsButtonByName(renderer, 'codex.json').props.onClick();
-    });
-    await act(async () => {
-      findHostButtonByText(renderer, 'accounts.detail_tab_overview').props.onClick();
-    });
-    await flushPromises();
-    expect(treeText(renderer)).toContain('accounts.detail_overview_auto_pause_state_paused');
-
-    await act(async () => {
-      renderer.root.findByType(Drawer).props.onClose();
-    });
-    await flushPromises();
-
-    paused = false;
-    await act(async () => {
-      findSettingsButtonByName(renderer, 'codex.json').props.onClick();
-    });
-    await act(async () => {
-      findHostButtonByText(renderer, 'accounts.detail_tab_overview').props.onClick();
-    });
-    await flushPromises();
-    expect(policyReads()).toHaveLength(2);
-    expect(treeText(renderer)).toContain('accounts.detail_overview_auto_pause_state_active');
-    expect(treeText(renderer)).not.toContain('accounts.detail_overview_auto_pause_state_paused');
+    expect(policyReads()).toHaveLength(0);
+    const text = treeText(renderer);
+    expect(text).toContain('accounts.detail_overview_auto_pause_state_on');
+    expect(text).toContain('accounts.detail_overview_auto_pause_reason_normal');
+    expect(text).not.toContain('accounts.detail_overview_auto_pause_state_reading');
   });
 
   it('disables inline credential refresh while that credential is refreshing', async () => {

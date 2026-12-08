@@ -179,7 +179,6 @@ import {
   type AccountListHealthStatusKey,
 } from '@/features/accounts/model/accountListPresentation';
 import { AccountListHealthBadge } from '@/features/accounts/components/AccountListHealthBadge';
-import { useAccountAutomaticPause } from '@/features/accounts/hooks/useAccountAutomaticPause';
 import {
   buildAccountHistoryByRowKey,
   buildAccountHistoryTargetBatches,
@@ -1645,7 +1644,6 @@ function AccountsPageInner({
   );
   // Bumped only when a detail drawer open starts or ends, never on a tab switch:
   // it is the identity of one open for the automatic pause read.
-  const [detailReadToken, setDetailReadToken] = useState(0);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [detailTab, setDetailTab] = useState<DetailTab>(
     () => initialWorkspaceUrlState.current.detailTab
@@ -5137,18 +5135,6 @@ function AccountsPageInner({
   const selectedRowIdentitySignature = selectedRow
     ? (accountHistoryIdentityByRowKey.get(selectedRow.selectionKey) ?? '')
     : '';
-  // One auth index is not a lease on one credential: a workspace refresh, a new
-  // login, or a different file at the same index all change the object behind
-  // it. This digest names the credential the drawer is showing, so the automatic
-  // pause read can follow a change instead of reusing the previous answer.
-  const selectedCredentialRevision = useMemo(() => {
-    if (!selectedRow) return '';
-    return JSON.stringify([
-      accountHistoryIdentityByRowKey.get(selectedRow.selectionKey) ?? '',
-      readAuthFileCredentialRefreshAtMs(selectedRow.raw) ?? 0,
-      readAuthFileUpdatedAtMs(selectedRow.raw) ?? 0,
-    ]);
-  }, [accountHistoryIdentityByRowKey, selectedRow]);
   const accountHistoryAutoContextKey = useMemo(
     () =>
       JSON.stringify({
@@ -5346,15 +5332,6 @@ function AccountsPageInner({
     [confirmConfigurationDiscard, handleDelete, selectedRowKey]
   );
   const hasSelectedAccountDetail = activeView === 'accounts' && Boolean(selectedRowKey);
-  // The detail drawer owns the automatic pause read: one read per open, repeated
-  // when the credential behind the open changes.
-  const automaticPauseRead = useAccountAutomaticPause(
-    featureAvailability.managerServiceBase,
-    managementKey,
-    hasSelectedAccountDetail ? selectedRow?.authIndex : undefined,
-    detailReadToken,
-    selectedCredentialRevision
-  );
   const needsInspectionSummary = canLoadInspectionSummary;
   const needsQuotaCooldowns =
     managerStorageAvailable &&
@@ -6105,9 +6082,6 @@ function AccountsPageInner({
         DEFAULT_ACCOUNTS_WORKSPACE_UI_STATE
       );
       setSelectedRowKey(row.selectionKey);
-      if (row.selectionKey !== selectedRowKey) {
-        setDetailReadToken((token) => token + 1);
-      }
       setDetailTab(tab);
       if (searchValue !== location.search) {
         lastWorkspaceNavigationRef.current = searchValue;
@@ -6133,7 +6107,6 @@ function AccountsPageInner({
     detailAnchorRef.current = null;
     setDetailAnchor(null);
     setSelectedRowKey(null);
-    setDetailReadToken((token) => token + 1);
     setDetailTab('overview');
     const searchValue = writeAccountsWorkspaceUrlSearch(
       location.search,
@@ -6164,11 +6137,6 @@ function AccountsPageInner({
       setPageSize(next.pageSize);
       setAccountDisplayMode(next.accountDisplayMode);
       setLayoutMode(next.layoutMode);
-      // A drawer opened by navigation is a new open too, so it reads again rather
-      // than inheriting the answer of the open it replaced.
-      if (next.account !== selectedRowKeyRef.current) {
-        setDetailReadToken((token) => token + 1);
-      }
       setSelectedRowKey(next.account);
       setDetailTab(next.detailTab);
       setOauthExcludedEditorProvider(next.editor === 'excluded' ? next.editorProvider : null);
@@ -13116,7 +13084,7 @@ function AccountsPageInner({
     ).map((definition) => ({
       ...definition.display,
       providerWindowId: definition.providerWindowId,
-      resetAtMs: definition.cycleEndMs,
+      resetAtMs: definition.cycleEndMs ?? definition.display.resetAtMs ?? null,
       resetAccuracy:
         definition.boundaryAccuracy === 'exact'
           ? ('exact' as const)
@@ -13124,12 +13092,12 @@ function AccountsPageInner({
             ? ('estimated' as const)
             : ('unknown' as const),
       fromMs: definition.cycleStartMs,
-      toMs: definition.cycleEndMs,
+      toMs: definition.cycleEndMs ?? definition.display.resetAtMs ?? null,
       observationSource: definition.observationSource,
       observedAtMs: definition.observedAtMs,
       windowMode: definition.windowMode,
       cycleStartMs: definition.cycleStartMs,
-      cycleEndMs: definition.cycleEndMs,
+      cycleEndMs: definition.cycleEndMs ?? definition.display.resetAtMs ?? null,
       limitWindowSeconds: definition.durationSeconds,
       modelScope: definition.modelScope,
       boundaryAccuracy: definition.boundaryAccuracy,
@@ -13305,7 +13273,6 @@ function AccountsPageInner({
           detailView={detailView}
           getHealthStatusClass={getHealthStatusClass}
           onSelectTab={(tab) => void openAccountDetail(selectedRow, tab)}
-          automaticPauseRead={automaticPauseRead}
         />
       );
     };

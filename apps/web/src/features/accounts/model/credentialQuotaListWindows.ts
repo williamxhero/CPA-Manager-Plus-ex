@@ -122,10 +122,13 @@ export function credentialQuotaListWindows(
         limitWindowSeconds: seconds,
         resetAtMs: Number.isFinite(resetAtMs) ? resetAtMs : null,
         cycleStartMs:
-          codex && Number.isFinite(resetAtMs) && seconds !== null
+          Number.isFinite(resetAtMs) && seconds !== null
             ? resetAtMs - seconds * 1000
             : null,
-        cycleEndMs: codex && Number.isFinite(resetAtMs) ? resetAtMs : null,
+        // OpenCode/Qwen host windows also carry absolute resetAt; keeping
+        // cycleEndMs null let detail overview overwrite display.resetAtMs and
+        // blank「下次复查」while the badge already knew the restore time.
+        cycleEndMs: Number.isFinite(resetAtMs) ? resetAtMs : null,
         fromMs: null,
         toMs: null,
         source,

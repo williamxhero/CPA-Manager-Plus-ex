@@ -2973,6 +2973,14 @@
   &[data-overview-health='raw'] {
     --overview-accent: var(--accounts-neutral);
   }
+
+  &[data-overview-auto-pause='on'] {
+    --overview-accent: var(--accounts-success);
+  }
+
+  &[data-overview-auto-pause='off'] {
+    --overview-accent: var(--accounts-danger);
+  }
 }
 
 .overviewRecentStatusCard {
