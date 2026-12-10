@@ -16,6 +16,7 @@ export type VisualConfigFieldPath =
   | 'requestRetry'
   | 'providerTransientRetries'
   | 'minRetryInterval'
+  | 'retryAfterSwitchThreshold'
   | 'maxRetryCredentials'
   | 'quotaRefreshIntervalMinutes'
   | 'streamBootstrapTimeout'
@@ -133,6 +134,8 @@ export type VisualConfigValues = {
   providerTransientRetriesSupported: boolean;
   minRetryInterval: string;
   minRetryIntervalSupported: boolean;
+  retryAfterSwitchThreshold: string;
+  retryAfterSwitchThresholdSupported: boolean;
   maxRetryCredentials: string;
   quotaRefreshIntervalMinutes: string;
   streamBootstrapTimeout: string;
@@ -216,6 +219,8 @@ export const DEFAULT_VISUAL_VALUES: VisualConfigValues = {
   providerTransientRetriesSupported: false,
   minRetryInterval: '',
   minRetryIntervalSupported: false,
+  retryAfterSwitchThreshold: '30',
+  retryAfterSwitchThresholdSupported: false,
   maxRetryCredentials: '',
   quotaRefreshIntervalMinutes: '30',
   streamBootstrapTimeout: '0',

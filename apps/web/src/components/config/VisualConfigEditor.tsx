@@ -238,6 +238,10 @@ export function VisualConfigEditor({
     validationErrors?.providerTransientRetries
   );
   const minRetryIntervalError = getValidationMessage(t, validationErrors?.minRetryInterval);
+  const retryAfterSwitchThresholdError = getValidationMessage(
+    t,
+    validationErrors?.retryAfterSwitchThreshold
+  );
   const maxRetryCredentialsError = getValidationMessage(t, validationErrors?.maxRetryCredentials);
   const quotaRefreshIntervalMinutesError = getValidationMessage(
     t,
@@ -338,6 +342,7 @@ export function VisualConfigEditor({
           'requestRetry',
           'providerTransientRetries',
           'minRetryInterval',
+          'retryAfterSwitchThreshold',
           'maxRetryCredentials',
           'authAutoRefreshWorkers',
         ]),
@@ -1061,6 +1066,20 @@ export function VisualConfigEditor({
                   }
                   error={minRetryIntervalError}
                 />
+                {values.retryAfterSwitchThresholdSupported ? (
+                  <Input
+                    label={t(
+                      'config_management.visual.sections.network.retry_after_switch_threshold'
+                    )}
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={values.retryAfterSwitchThreshold}
+                    onChange={(e) => onChange({ retryAfterSwitchThreshold: e.target.value })}
+                    disabled={disabled}
+                    error={retryAfterSwitchThresholdError}
+                  />
+                ) : null}
                 <Input
                   label={t('config_management.visual.sections.network.max_retry_credentials')}
                   type="number"

@@ -4507,6 +4507,7 @@
           "provider_transient_retries_hint": "Extra same-credential tries on transient failure; 0 switches immediately",
           "min_retry_interval": "Same-Credential Retry Cooldown (seconds)",
           "min_retry_interval_hint": "Wait this long before retrying the same credential when there is no positive Retry-After and cooling is not disabled; a positive Retry-After is the whole wait; switching credentials does not wait",
+          "retry_after_switch_threshold": "Long Retry-After Switch Threshold (seconds)",
           "max_retry_credentials": "Max Retry Credentials",
           "max_retry_credentials_hint": "Max different credentials per round; 0 unlimited",
           "max_retry_interval": "Max Retry Interval (seconds)",

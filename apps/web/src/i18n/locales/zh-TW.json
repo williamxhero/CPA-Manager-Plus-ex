@@ -4497,6 +4497,7 @@
           "provider_transient_retries_hint": "同一憑證瞬時失敗再試幾次；0 立刻換號",
           "min_retry_interval": "同憑證重試冷卻（秒）",
           "min_retry_interval_hint": "無正數 Retry-After 且未禁用冷卻時，同憑證再試前等這麼久；有 Retry-After 只等它；換不同憑證不等",
+          "retry_after_switch_threshold": "長 Retry-After 換號閾值（秒）",
           "max_retry_credentials": "最大重試憑證數",
           "max_retry_credentials_hint": "每輪最多換幾把不同憑證；0 不限制",
           "max_retry_interval": "最大重試間隔（秒）",

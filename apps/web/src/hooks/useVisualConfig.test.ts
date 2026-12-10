@@ -14,6 +14,7 @@ import {
   supportsMinRetryInterval,
   supportsProviderTransientRetries,
   supportsRequestRetryUnbounded,
+  supportsRetryAfterSwitchThreshold,
   useVisualConfig,
 } from './useVisualConfig';
 
@@ -2762,6 +2763,70 @@ describe('minimum retry interval', () => {
       expect(network).not.toHaveProperty('transient_error_cooldown_seconds_hint');
       expect(network).not.toHaveProperty('upstream_error_retry_limit');
       expect(network).not.toHaveProperty('upstream_error_retry_limit_hint');
+    }
+  });
+});
+
+describe('retry-after switch threshold', () => {
+  const supported = { serverVersion: '8.1.15+1.14.0' };
+
+  it.each([
+    ['8.1.15+1.14.0', true],
+    ['v8.1.15+1.14.1', true],
+    ['8.1.16+1.0.0', true],
+    ['8.1.15+1.13.19', false],
+    ['8.0.77+1.12.0', false],
+    ['dev', false],
+    [null, false],
+  ] as const)('treats Core %s as retry-after-switch-threshold=%s', (serverVersion, expected) => {
+    expect(supportsRetryAfterSwitchThreshold(serverVersion)).toBe(expected);
+    const harness = mountUseVisualConfig({ serverVersion });
+    expect(harness.getCurrent().visualValues.retryAfterSwitchThresholdSupported).toBe(expected);
+    harness.unmount();
+  });
+
+  it('defaults to 30 when the key is absent and does not write it', () => {
+    const harness = mountUseVisualConfig(supported);
+    const yaml = ['port: 8317', ''].join('\n');
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+    });
+    expect(harness.getCurrent().visualValues.retryAfterSwitchThreshold).toBe('30');
+    expect(harness.getCurrent().visualDirty).toBe(false);
+    expect(harness.getCurrent().applyVisualChangesToYaml(yaml)).toBe(yaml);
+    harness.unmount();
+  });
+
+  it('writes routing.retry.retry-after-switch-threshold', () => {
+    const harness = mountUseVisualConfig(supported);
+    const yaml = ['config-version: 8', 'routing:', '  retry:', '    request-retry: -1', ''].join(
+      '\n'
+    );
+    act(() => {
+      expect(harness.getCurrent().loadVisualValuesFromYaml(yaml).ok).toBe(true);
+      harness.getCurrent().setVisualValues({ retryAfterSwitchThreshold: '45' });
+    });
+    const updated = parseYaml(harness.getCurrent().applyVisualChangesToYaml(yaml)) as {
+      routing?: { retry?: Record<string, unknown> };
+    };
+    expect(updated.routing?.retry?.['retry-after-switch-threshold']).toBe(45);
+    harness.unmount();
+  });
+
+  it('rejects a negative threshold', () => {
+    const errors = getVisualConfigValidationErrors({
+      ...DEFAULT_VISUAL_VALUES,
+      retryAfterSwitchThresholdSupported: true,
+      retryAfterSwitchThreshold: '-1',
+    });
+    expect(errors.retryAfterSwitchThreshold).toBe('non_negative_integer');
+  });
+
+  it('has a label in every locale', () => {
+    for (const locale of [enLocale, ruLocale, zhCNLocale, zhTWLocale]) {
+      const network = locale.config_management.visual.sections.network as Record<string, string>;
+      expect(network.retry_after_switch_threshold.trim()).not.toBe('');
+      expect(network).not.toHaveProperty('retry_after_switch_threshold_hint');
     }
   });
 });

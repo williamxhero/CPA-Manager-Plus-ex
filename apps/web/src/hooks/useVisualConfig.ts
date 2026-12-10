@@ -227,10 +227,13 @@ export function getCodexIdentityConfuseCompatibility(
 // Core #151 publishes min-retry-interval from 8.0.77+1.12.0. Write the new key,
 // and read max-retry-interval only when the new key is absent. Older builds
 // keep the max-retry-interval field.
+// Core CPA#206 publishes retry-after-switch-threshold from 8.1.15+1.14.0.
 const PROVIDER_TRANSIENT_RETRIES_MIN_VERSION = [8, 0, 77, 1, 10, 0] as const;
 const REQUEST_RETRY_UNBOUNDED_MIN_VERSION = [8, 0, 77, 1, 11, 0] as const;
 const MIN_RETRY_INTERVAL_MIN_VERSION = [8, 0, 77, 1, 12, 0] as const;
+const RETRY_AFTER_SWITCH_THRESHOLD_MIN_VERSION = [8, 1, 15, 1, 14, 0] as const;
 const PROVIDER_TRANSIENT_RETRIES_DEFAULT = '6';
+const RETRY_AFTER_SWITCH_THRESHOLD_DEFAULT = '30';
 const REQUEST_RETRY_UNBOUNDED_DEFAULT = '-1';
 const CPA_FORK_IDENTITY_VERSION_PATTERN = /^v?(\d+)\.(\d+)\.(\d+)\+(\d+)\.(\d+)\.(\d+)$/i;
 
@@ -258,6 +261,10 @@ export function supportsRequestRetryUnbounded(serverVersion?: string | null): bo
 
 export function supportsMinRetryInterval(serverVersion?: string | null): boolean {
   return supportsForkIdentity(serverVersion, MIN_RETRY_INTERVAL_MIN_VERSION);
+}
+
+export function supportsRetryAfterSwitchThreshold(serverVersion?: string | null): boolean {
+  return supportsForkIdentity(serverVersion, RETRY_AFTER_SWITCH_THRESHOLD_MIN_VERSION);
 }
 
 type YamlDocument = ReturnType<typeof parseDocument>;
@@ -288,6 +295,10 @@ const VISUAL_CONFIG_V8_PATH_MAPPINGS: VisualConfigPathMapping[] = [
   },
   { legacy: ['max-retry-interval'], canonical: ['routing', 'retry', 'max-retry-interval'] },
   { legacy: ['min-retry-interval'], canonical: ['routing', 'retry', 'min-retry-interval'] },
+  {
+    legacy: ['retry-after-switch-threshold'],
+    canonical: ['routing', 'retry', 'retry-after-switch-threshold'],
+  },
   { legacy: ['disable-cooling'], canonical: ['routing', 'cooldown', 'disable-cooling'] },
   {
     legacy: ['save-cooldown-status'],
@@ -739,6 +750,10 @@ function readProviderTransientRetries(raw: unknown): string {
   return PROVIDER_TRANSIENT_RETRIES_DEFAULT;
 }
 
+function readRetryAfterSwitchThreshold(raw: unknown): string {
+  return readConfiguredNumber(raw) ?? RETRY_AFTER_SWITCH_THRESHOLD_DEFAULT;
+}
+
 function readConfiguredNumber(raw: unknown): string | undefined {
   if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
   if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
@@ -812,6 +827,9 @@ export function getVisualConfigValidationErrors(
       ? getProviderTransientRetriesError(values.providerTransientRetries)
       : undefined,
     minRetryInterval: getNonNegativeIntegerError(values.minRetryInterval),
+    retryAfterSwitchThreshold: values.retryAfterSwitchThresholdSupported
+      ? getNonNegativeIntegerError(values.retryAfterSwitchThreshold)
+      : undefined,
     maxRetryCredentials: getNonNegativeIntegerError(values.maxRetryCredentials),
     quotaRefreshIntervalMinutes: getNonNegativeNumberError(values.quotaRefreshIntervalMinutes),
     streamBootstrapTimeout: getDurationError(values.streamBootstrapTimeout),
@@ -921,6 +939,7 @@ function getNextDirtyFields(
       'disableCooling',
       'saveCooldownStatus',
       'providerTransientRetries',
+      'retryAfterSwitchThreshold',
       'disableClaudeCloakMode',
       'disableImageGeneration',
       'gptImage2BaseModel',
@@ -1264,6 +1283,9 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
   const minRetryIntervalSupported = supportsMinRetryInterval(runtime.serverVersion);
   const minRetryIntervalSupportedRef = useRef(minRetryIntervalSupported);
   minRetryIntervalSupportedRef.current = minRetryIntervalSupported;
+  const retryAfterSwitchThresholdSupported = supportsRetryAfterSwitchThreshold(
+    runtime.serverVersion
+  );
   useEffect(() => {
     if (!requestRetryUnboundedSupported) return;
     dispatch({ type: 'apply_request_retry_default' });
@@ -1278,12 +1300,14 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
       providerTransientRetriesSupported,
       requestRetryUnboundedSupported,
       minRetryIntervalSupported,
+      retryAfterSwitchThresholdSupported,
     }),
     [
       codexIdentityConfuseSupported,
       providerTransientRetriesSupported,
       requestRetryUnboundedSupported,
       minRetryIntervalSupported,
+      retryAfterSwitchThresholdSupported,
       storedVisualValues,
     ]
   );
@@ -1411,6 +1435,10 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
           minRetryIntervalSupportedRef.current
         ),
         minRetryIntervalSupported: false,
+        retryAfterSwitchThreshold: readRetryAfterSwitchThreshold(
+          readCompat(['retry-after-switch-threshold'])
+        ),
+        retryAfterSwitchThresholdSupported: false,
         maxRetryCredentials: String(readCompat(['max-retry-credentials']) ?? ''),
         quotaRefreshIntervalMinutes: String(readRuntimeControls().quotaRefreshIntervalMs / 60_000),
         disableCooling: Boolean(readCompat(['disable-cooling'])),
@@ -1930,6 +1958,9 @@ export function useVisualConfig(runtime: VisualConfigRuntime = {}) {
           } else {
             setCompatInt(['max-retry-interval'], values.minRetryInterval);
           }
+        }
+        if (isDirty('retryAfterSwitchThreshold') && values.retryAfterSwitchThresholdSupported) {
+          setCompatInt(['retry-after-switch-threshold'], values.retryAfterSwitchThreshold);
         }
         if (isDirty('maxRetryCredentials')) {
           setCompatInt(['max-retry-credentials'], values.maxRetryCredentials);
