@@ -2711,28 +2711,36 @@ describe('minimum retry interval', () => {
         locale: zhCNLocale,
         request_retry: '请求重试轮次',
         provider_transient_retries: '同凭证重试次数',
-        min_retry_interval: '最小重试间隔 (秒)',
+        min_retry_interval: '同凭证重试冷却（秒）',
+        min_retry_interval_hint:
+          '无正数 Retry-After 且未禁用冷却时，同凭证再试前等这么久；有 Retry-After 只等它；换不同凭证不等',
         max_retry_credentials: '最大重试凭据数',
       },
       {
         locale: zhTWLocale,
         request_retry: '請求重試輪次',
         provider_transient_retries: '同憑證重試次數',
-        min_retry_interval: '最小重試間隔（秒）',
+        min_retry_interval: '同憑證重試冷卻（秒）',
+        min_retry_interval_hint:
+          '無正數 Retry-After 且未禁用冷卻時，同憑證再試前等這麼久；有 Retry-After 只等它；換不同憑證不等',
         max_retry_credentials: '最大重試憑證數',
       },
       {
         locale: enLocale,
         request_retry: 'Request Retry Rounds',
         provider_transient_retries: 'Same-Credential Retry Count',
-        min_retry_interval: 'Minimum Retry Interval (seconds)',
+        min_retry_interval: 'Same-Credential Retry Cooldown (seconds)',
+        min_retry_interval_hint:
+          'Wait this long before retrying the same credential when there is no positive Retry-After and cooling is not disabled; a positive Retry-After is the whole wait; switching credentials does not wait',
         max_retry_credentials: 'Max Retry Credentials',
       },
       {
         locale: ruLocale,
         request_retry: 'Раунды повтора запроса',
         provider_transient_retries: 'Число повторов той же учётной записи',
-        min_retry_interval: 'Минимальный интервал повтора (сек)',
+        min_retry_interval: 'Кулдаун повтора той же учётной записи (сек)',
+        min_retry_interval_hint:
+          'Столько ждать перед повтором той же учётки, если нет положительного Retry-After и cooldown не отключён; положительный Retry-After — всё ожидание; смена учётки не ждёт',
         max_retry_credentials: 'Максимум учётных данных для повторов',
       },
     ];
@@ -2742,6 +2750,7 @@ describe('minimum retry interval', () => {
       expect(network.request_retry).toBe(item.request_retry);
       expect(network.provider_transient_retries).toBe(item.provider_transient_retries);
       expect(network.min_retry_interval).toBe(item.min_retry_interval);
+      expect(network.min_retry_interval_hint).toBe(item.min_retry_interval_hint);
       expect(network.max_retry_credentials).toBe(item.max_retry_credentials);
       expect(network.max_retry_interval.trim()).not.toBe('');
       expect(network.request_retry_hint.trim()).not.toBe('');
