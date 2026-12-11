@@ -23,6 +23,7 @@ export type AccountObservedDiagnosticEvidenceKind =
 export interface AccountRequestEvidenceInput {
   latestRequest?: MonitoringAccountLatestRequest | null;
   recentRequests?: readonly MonitoringAccountLatestRequest[] | null;
+  availableCodexQuotaAtMs?: number | null;
 }
 
 export interface AccountRequestCredentialEvidence {
@@ -621,6 +622,13 @@ export const resolveAccountRequestQuotaEvidence = (
     (request) => classifyAccountRequestEvidence(request) === 'quota'
   );
   if (!quotaRequest) return null;
+  if (
+    quotaRequest.fail_status_code === 429 &&
+    input.availableCodexQuotaAtMs != null &&
+    input.availableCodexQuotaAtMs > quotaRequest.timestamp_ms
+  ) {
+    return null;
+  }
 
   const healthEvidence = resolveAccountRequestHealthEvidence(input);
   if (

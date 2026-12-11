@@ -528,6 +528,92 @@ describe('accountListPresentation', () => {
     expect(item.recommendation.hasRecommendation).toBe(false);
   });
 
+  describe('Codex request 429 with no quota summary', () => {
+    const row = makeRow({
+      quota: { status: 'unknown', source: 'none', remainingPercent: null, usedPercent: null },
+    });
+    const requestEvidence = {
+      latestRequest: { timestamp_ms: 3_000, failed: true, fail_status_code: 429 },
+    };
+    const weekly = {
+      key: 'codex:primary',
+      label: 'Weekly quota',
+      kind: 'weekly',
+      source: 'codex',
+      remainingPercent: 100,
+      usedPercent: 0,
+      resetLabel: '-',
+      observedAtMs: 4_000,
+    } as const;
+
+    it('uses a newer available credential window to retire the request and its advice', () => {
+      const item = buildAccountListItem(row, { requestEvidence, quotaWindows: [weekly] });
+
+      expect(item.health).toMatchObject({
+        status: 'available',
+        reasonKey: 'accounts.health_reason_available',
+        basisLabelKey: 'accounts.quota_source_cache',
+        observedAtMs: 4_000,
+      });
+      expect(item.recommendation.hasRecommendation).toBe(false);
+    });
+
+    it.each([2_000, 3_000, Number.NaN])(
+      'preserves the request when the window observation (%s) is not strictly newer',
+      (observedAtMs) => {
+        const item = buildAccountListItem(row, {
+          requestEvidence,
+          quotaWindows: [{ ...weekly, observedAtMs }],
+        });
+        expect(item.health).toMatchObject({
+          status: 'limited',
+          reasonKey: 'accounts.health_reason_limited_request',
+          observedAtMs: 3_000,
+        });
+      }
+    );
+
+    it.each([
+      { observedAtMs: 2_000 },
+      { remainingPercent: null },
+      { remainingPercent: Infinity },
+    ])('requires every credential window to confirm recovery (%o)', (overrides) => {
+      const item = buildAccountListItem(row, {
+        requestEvidence,
+        quotaWindows: [weekly, { ...weekly, key: 'codex:secondary', ...overrides }],
+      });
+      expect(item.health.reasonKey).toBe('accounts.health_reason_limited_request');
+    });
+
+    it('keeps disabled and cooling credentials unavailable', () => {
+      const options = { requestEvidence, quotaWindows: [weekly] };
+      expect(buildAccountListItem({ ...row, disabled: true }, options).health.status).toBe(
+        'disabled'
+      );
+      const cooling = buildAccountListItem(row, {
+        ...options,
+        quotaCooldown: { authFileName: row.fileName, recoverAtMs: 5_000 },
+      });
+      expect(cooling.health.reasonKey).toBe('accounts.health_reason_limited_cooldown');
+    });
+
+    it('does not apply Codex recovery to another provider', () => {
+      const item = buildAccountListItem(makeRow({ provider: 'opencode-go' }), {
+        requestEvidence,
+        quotaWindows: [{ ...weekly, source: 'opencode-go', key: 'opencode-go:weekly' }],
+      });
+      expect(item.health.reasonKey).toBe('accounts.health_reason_limited_request');
+    });
+
+    it('reports an exhausted window instead of an unspecified request limit', () => {
+      const item = buildAccountListItem(row, {
+        requestEvidence,
+        quotaWindows: [{ ...weekly, remainingPercent: 0, usedPercent: 100 }],
+      });
+      expect(item.health.status).toBe('weekly_exhausted');
+    });
+  });
+
   it('presents request 429 evidence as limited with request provenance', () => {
     const item = buildAccountListItem(makeRow(), {
       requestEvidence: {

@@ -725,10 +725,28 @@ const getAvailableQuotaObservedAtMs = (row: AccountRow): number | null =>
       : (row.quota.fetchedAtMs ?? row.quota.observedQuotaAtMs ?? row.quota.observedAtMs)
   );
 
-const hasCurrentAvailableQuotaEvidence = (row: AccountRow): boolean => {
-  if (row.authenticationAtMs <= 0) return true;
-  const observedAtMs = getAvailableQuotaObservedAtMs(row);
-  return observedAtMs !== null && observedAtMs >= row.authenticationAtMs;
+const getAvailableCodexQuotaAtMs = (
+  row: AccountRow,
+  windows: AccountListQuotaWindowInput[]
+): number | null => {
+  if (row.provider !== 'codex') return null;
+  let oldestAtMs: number | null = null;
+  for (const window of windows) {
+    if (window.source !== 'codex' || !window.key.startsWith('codex:')) continue;
+    const { observedAtMs, remainingPercent } = window;
+    if (
+      observedAtMs == null ||
+      !Number.isFinite(observedAtMs) ||
+      remainingPercent == null ||
+      !Number.isFinite(remainingPercent) ||
+      remainingPercent <= 0
+    ) {
+      return null;
+    }
+    // Every credential window must have been observed after the request.
+    oldestAtMs = oldestAtMs === null ? observedAtMs : Math.min(oldestAtMs, observedAtMs);
+  }
+  return oldestAtMs;
 };
 
 const getAvailableQuotaBasisLabelKey = (row: AccountRow): string => {
@@ -740,13 +758,18 @@ const getAvailableQuotaBasisLabelKey = (row: AccountRow): string => {
 const resolveLatestAvailableEvidence = (
   row: AccountRow,
   hasAvailableQuota: boolean,
-  requestEvidence: AccountRequestHealthEvidence | null
+  requestEvidence: AccountRequestHealthEvidence | null,
+  availableCodexQuotaAtMs?: number | null
 ): AccountAvailableEvidence | null => {
   const candidates: AccountAvailableEvidence[] = [];
-  if (hasAvailableQuota && hasCurrentAvailableQuotaEvidence(row)) {
+  const quotaAtMs = Math.max(
+    getAvailableQuotaObservedAtMs(row) ?? 0,
+    availableCodexQuotaAtMs ?? 0
+  );
+  if (hasAvailableQuota && quotaAtMs >= row.authenticationAtMs) {
     candidates.push({
       source: 'quota',
-      observedAtMs: getAvailableQuotaObservedAtMs(row),
+      observedAtMs: quotaAtMs || null,
       priority: 1,
     });
   }
@@ -862,24 +885,7 @@ const resolveHealthStatus = (
     !hasRowAuthenticationEvidence &&
     requestCredentialEvidence?.direction !== 'positive';
   const antigravityAvailability = resolveAntigravityAvailability(row, quotaWindows);
-  const currentCredentialQuotaWindows =
-    row.provider === 'codex'
-      ? quotaWindows.filter(
-          (window) =>
-            window.source === 'codex' &&
-            window.key.startsWith('codex:') &&
-            typeof window.observedAtMs === 'number' &&
-            Number.isFinite(window.observedAtMs)
-        )
-      : [];
-  const hasCurrentAvailableCredentialQuota =
-    currentCredentialQuotaWindows.length > 0 &&
-    currentCredentialQuotaWindows.every(
-      (window) =>
-        typeof window.remainingPercent === 'number' &&
-        Number.isFinite(window.remainingPercent) &&
-        window.remainingPercent > 0
-    );
+  const hasCurrentAvailableCredentialQuota = requestEvidenceInput.availableCodexQuotaAtMs != null;
   const resolveEffectiveQuotaWindowLimitKind = () =>
     antigravityAvailability
       ? antigravityAvailability.state !== 'exhausted'
@@ -1164,17 +1170,27 @@ const resolveHealthStatus = (
 
   const availableEvidence = resolveLatestAvailableEvidence(
     row,
-    hasKnownAvailableQuota(row, quotaWindows, antigravityAvailability),
-    requestEvidence
+    windowsShowAvailableQuota,
+    requestEvidence,
+    requestEvidenceInput.availableCodexQuotaAtMs
   );
   if (availableEvidence?.source === 'quota') {
+    const fromCredentialWindow =
+      hasCurrentAvailableCredentialQuota &&
+      availableEvidence.observedAtMs === requestEvidenceInput.availableCodexQuotaAtMs;
     return {
       status: 'available',
       tooltipKey: 'accounts.health_tip_available',
-      tooltipParams: { detail: getFirstDetail(row.quota.source, row.quota.resetLabel) },
+      tooltipParams: {
+        detail: fromCredentialWindow
+          ? 'Codex'
+          : getFirstDetail(row.quota.source, row.quota.resetLabel),
+      },
       reasonKey: 'accounts.health_reason_available',
       reasonTone: 'muted',
-      basisLabelKey: getAvailableQuotaBasisLabelKey(row),
+      basisLabelKey: fromCredentialWindow
+        ? 'accounts.quota_source_cache'
+        : getAvailableQuotaBasisLabelKey(row),
       observedAtMs: availableEvidence.observedAtMs,
     };
   }
@@ -1269,7 +1285,11 @@ export const buildAccountListItem = (
   row: AccountRow,
   options: AccountListPresentationOptions = {}
 ): AccountListPresentationItem => {
-  const computedRecommendation = buildAccountRecommendation(row, options.requestEvidence);
+  const requestEvidence = {
+    ...options.requestEvidence,
+    availableCodexQuotaAtMs: getAvailableCodexQuotaAtMs(row, options.quotaWindows ?? []),
+  };
+  const computedRecommendation = buildAccountRecommendation(row, requestEvidence);
   const providedRecommendation = options.recommendation ?? null;
   const providedRecommendationIsEvidenceSensitive =
     isAccountRecommendationEvidenceSensitive(providedRecommendation);
@@ -1314,7 +1334,7 @@ export const buildAccountListItem = (
     quotaCooldown,
     options.codexStatus ?? null,
     accountQuotaWindows,
-    options.requestEvidence
+    requestEvidence
   );
   const health =
     resolvedHealth.status === 'raw' &&

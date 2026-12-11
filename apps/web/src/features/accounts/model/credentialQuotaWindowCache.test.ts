@@ -10,6 +10,8 @@ import {
 const STORAGE_KEY = 'cpa.accounts.credential-quota-windows.v1';
 
 const installStorage = () => {
+  // Keep the monthly fixture between its observation and reset, independent of today's date.
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-01T00:00:00Z'));
   const values = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => values.get(key) ?? null,
@@ -35,7 +37,7 @@ const windowFixture: AccountQuotaDisplayWindow = {
   kind: 'monthly',
   remainingPercent: 95,
   usedPercent: 5,
-  resetLabel: '2026-12-13T00:27:12Z',
+  resetLabel: '2026-12-11T00:27:12Z',
   resetAccuracy: 'exact',
   limitWindowSeconds: null,
   resetAtMs: 1796948832000,
@@ -49,6 +51,7 @@ const windowFixture: AccountQuotaDisplayWindow = {
 };
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
