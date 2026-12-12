@@ -149,12 +149,17 @@ export async function refreshCredentialSource(
       sameCanonicalValue(credential.targets, binding.targets)
     );
   });
-  if (matches.length !== 1 || !matches[0].queryCapable)
-    throw new Error('current_credential_source_unavailable');
+  const source = matches.length === 1 ? matches[0] : undefined;
+  if (!source?.queryCapable) {
+    const reason = source?.reason === 'account_authority_unverified'
+      ? source.reason
+      : 'current_credential_source_unavailable';
+    throw new Error(reason);
+  }
   const job = await fullRefreshRequest<RefreshProgress>(
     base,
     key,
-    { purpose: 'manual', source: matches[0].request },
+    { purpose: 'manual', source: source.request },
     undefined,
     signal
   );

@@ -113,6 +113,44 @@ it('rejects a same-auth-index replacement before POSTing the refresh job', async
   expect(calls).toHaveLength(1);
 });
 
+it('reports a missing quota enrollment for the exact current source without POSTing a job', async () => {
+  const fetch = vi.fn(async () => Response.json({
+    scope: binding.scope,
+    sources: [{
+      request: {
+        kind: 'credential_quota',
+        credential: {
+          auth_index: binding.authIndex,
+          scope: binding.scope,
+          targets: binding.targets,
+          sourceId: binding.sourceId,
+          subjectId: binding.subjectId,
+          sourceVersion: binding.sourceVersion,
+          version: binding.queryVersion,
+        },
+      },
+      targets: binding.targets,
+      sourceId: binding.sourceId,
+      subjectId: binding.subjectId,
+      queryVersion: binding.queryVersion,
+      queryCapable: false,
+      state: 'needs_configuration',
+      reason: 'account_authority_unverified',
+    }],
+  }));
+  vi.stubGlobal('fetch', fetch);
+
+  await expect(refreshCredentialSource('http://fixture', 'test', binding)).rejects.toThrow(
+    'account_authority_unverified'
+  );
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await expect(refreshCredentialSource('http://fixture', 'test', {
+    ...binding,
+    sourceVersion: 'stale',
+  })).rejects.toThrow('current_credential_source_unavailable');
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 it('refreshes a never-queried source whose zero queryVersion is omitted by the host', async () => {
   const source = {
     kind: 'credential_quota',

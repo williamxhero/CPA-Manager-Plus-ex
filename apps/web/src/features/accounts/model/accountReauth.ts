@@ -16,6 +16,9 @@ const OAUTH_PROVIDER_BY_ACCOUNT_PROVIDER: Record<string, string> = {
   devin: 'devin',
 };
 
+export const supportsAccountReauthButton = (provider: string): boolean =>
+  provider !== 'qwen' && provider !== 'opencode-go' && provider !== 'opencode';
+
 export const resolveAccountReauthAction = (file: AuthFileItem): AccountReauthAction => {
   const provider = normalizeAccountProvider(file);
   if (provider === 'codex') return { kind: 'codex-dialog' };

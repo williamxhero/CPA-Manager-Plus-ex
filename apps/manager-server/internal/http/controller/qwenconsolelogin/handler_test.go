@@ -1,11 +1,11 @@
 package qwenconsolelogin
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -19,16 +19,6 @@ func TestQwenConsoleLoginRequiresAdminAndStartsOnce(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("console login launch is Windows-only")
 	}
-	dir := t.TempDir()
-	bl := filepath.Join(dir, "bl.cmd")
-	if err := os.WriteFile(bl, []byte("@echo off\r\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	quoted, _ := json.Marshal(bl)
-	if err := os.WriteFile(filepath.Join(dir, "refresh.config.json"), []byte(`{"blPath":`+string(quoted)+`}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	cfg := testutil.NewConfig(t)
 	st := testutil.NewStore(t, cfg)
 	var starts int
@@ -38,18 +28,22 @@ func TestQwenConsoleLoginRequiresAdminAndStartsOnce(t *testing.T) {
 			Store:            st,
 			AdminAuthService: adminauthsvc.New(cfg, st),
 		},
-		deployDir: dir,
-		now:       func() time.Time { return time.Unix(1_700_000_000, 0) },
-		start: func(path, site string) (int, error) {
+		now: func() time.Time { return time.Unix(1_700_000_000, 0) },
+		start: func(_ context.Context, site string) error {
 			starts++
-			if path != bl {
-				t.Fatalf("bl path = %q, want %q", path, bl)
-			}
 			if site != "domestic" {
 				t.Fatalf("site = %q", site)
 			}
-			return 4242, nil
+			if starts == 1 {
+				return errors.New("task unavailable")
+			}
+			return nil
 		},
+	}
+
+	unavailable := testutil.Request(t, http.HandlerFunc(handler.Handle), http.MethodPost, routePath, `{}`, testutil.AdminKey)
+	if unavailable.Code != http.StatusFailedDependency {
+		t.Fatalf("unavailable status = %d", unavailable.Code)
 	}
 
 	unauthorized := httptest.NewRecorder()
@@ -66,7 +60,7 @@ func TestQwenConsoleLoginRequiresAdminAndStartsOnce(t *testing.T) {
 	if err := json.Unmarshal(first.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !got.Started || got.AlreadyOpen || got.PID != 4242 || starts != 1 {
+	if !got.Started || got.AlreadyOpen || starts != 2 {
 		t.Fatalf("first response = %#v starts=%d", got, starts)
 	}
 
@@ -74,7 +68,7 @@ func TestQwenConsoleLoginRequiresAdminAndStartsOnce(t *testing.T) {
 	if err := json.Unmarshal(second.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !got.Started || !got.AlreadyOpen || got.PID != 4242 || starts != 1 {
+	if !got.Started || !got.AlreadyOpen || starts != 2 {
 		t.Fatalf("cooldown response = %#v starts=%d", got, starts)
 	}
 }

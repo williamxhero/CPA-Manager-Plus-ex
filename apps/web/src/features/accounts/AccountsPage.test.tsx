@@ -4259,6 +4259,31 @@ describe('AccountsPage replacement flows', () => {
     await expectSingleCodexRelogin('grid');
   });
 
+  it.each(['table', 'grid'])('hides re-login for expired Qwen and OpenCode credentials in %s view', async (layout) => {
+    mocks.location = { pathname: '/accounts', search: `?layout=${layout}` };
+    mocks.files = ['qwen', 'opencode-go'].map((provider) => ({
+      ...makeCodexFile(`${provider}.json`, `${provider}-auth`, provider),
+      provider,
+      type: provider,
+      status: 'error',
+      statusMessage: 'token_expired',
+      errorStatus: 401,
+      statusCode: 401,
+    }));
+    const renderer = await renderAccountsPage();
+
+    for (const file of mocks.files) {
+      const row = findAccountCardByKey(renderer, getAuthFileSelectionKey(file));
+      expect(readText(row)).toContain('accounts.health_reauth');
+      expect(row.findAllByProps({ 'aria-label': 'accounts.recommend_action_reauth' })).toHaveLength(0);
+      await act(async () => {
+        findSettingsButtonByName(renderer, file.name).props.onClick();
+      });
+      expect(treeText(renderer)).toContain('accounts.detail_tab_overview');
+      expect(treeText(renderer)).not.toContain('accounts.recommend_action_reauth');
+    }
+  });
+
   it('never requests per-credential pause intents while loading the page', async () => {
     const requested: string[] = [];
     vi.stubGlobal('fetch', async (url: string) => {
@@ -27581,6 +27606,7 @@ describe('AccountsPage replacement flows', () => {
     ['codex', 7],
     ['codex', 0],
     ['antigravity', 0],
+    ['qwen', 0],
   ] as const)(
     'ticket93 %s row refresh uses the quota host subject at query version %s',
     async (provider, queryVersion) => {
@@ -27655,9 +27681,18 @@ describe('AccountsPage replacement flows', () => {
           if (url.includes('/credential-policy?'))
             return Response.json({ ...quota, subjectId: 'local-policy-hash' });
           if (url.includes('/credential-quota?')) return Response.json(quota);
+          if (url.endsWith('/qwen-console-login')) return Response.json({ started: true });
           return Response.json(
             init?.method === 'POST'
-              ? { id: 'job', state: 'complete', pending: 0, failed: 0, items: [] }
+              ? provider === 'qwen'
+                ? {
+                    id: 'job',
+                    state: 'partial',
+                    pending: 0,
+                    failed: 1,
+                    items: [{ attempt: { queryStatus: 'auth_error', errorCode: 'not_logged_in' } }],
+                  }
+                : { id: 'job', state: 'complete', pending: 0, failed: 0, items: [] }
               : {
                   scope,
                   sources: [
@@ -27676,7 +27711,7 @@ describe('AccountsPage replacement flows', () => {
         })
       );
       const direct = vi.spyOn(
-        provider === 'antigravity' ? ANTIGRAVITY_CONFIG : CODEX_CONFIG,
+        provider === 'qwen' ? QWEN_CONFIG : provider === 'antigravity' ? ANTIGRAVITY_CONFIG : CODEX_CONFIG,
         'fetchQuota'
       );
       const renderer = await renderAccountsPage();
@@ -27688,10 +27723,17 @@ describe('AccountsPage replacement flows', () => {
         ).props.onClick();
       });
       const posts = calls.filter(([, init]) => init?.method === 'POST');
-      expect(posts).toHaveLength(1);
+      expect(posts).toHaveLength(provider === 'qwen' ? 2 : 1);
       expect(posts[0][0]).toBe('http://manager.local:18317/usage-service/full-refresh');
       expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ purpose: 'manual', source });
       expect(direct).not.toHaveBeenCalled();
+      if (provider === 'qwen') {
+        expect(posts[1][0]).toBe('http://manager.local:18317/usage-service/qwen-console-login');
+        expect(mocks.showNotification).toHaveBeenCalledWith('accounts.qwen_console_login_started', 'info');
+        expect(mocks.showNotification.mock.calls.some(([message]) =>
+          String(message).startsWith('accounts.quota_refresh_failed')
+        )).toBe(false);
+      }
     }
   );
 

@@ -107,7 +107,6 @@ export async function credentialQuotaRequest<T>(
 export interface QwenConsoleLoginResult {
   started: boolean;
   alreadyOpen?: boolean;
-  pid?: number;
   consoleSite: string;
 }
 

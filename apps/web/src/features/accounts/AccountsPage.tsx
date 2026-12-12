@@ -307,7 +307,7 @@ import {
   getOAuthRulePreviewProviders,
   partitionOAuthRulePreviewRows,
 } from '@/features/accounts/model/oauthRulePreview';
-import { resolveAccountReauthAction } from '@/features/accounts/model/accountReauth';
+import { resolveAccountReauthAction, supportsAccountReauthButton } from '@/features/accounts/model/accountReauth';
 import {
   beginAccountOAuthReauthSession,
   buildAccountOAuthReauthPath,
@@ -7909,6 +7909,14 @@ function AccountsPageInner({
     ]
   );
 
+  const launchQwenQuotaLogin = useCallback(async (): Promise<boolean> => {
+    const base = featureAvailability.managerServiceBase;
+    if (!base || !managementKey) return false;
+    return startQwenConsoleLogin(base, managementKey)
+      .then((result) => result.started)
+      .catch(() => false);
+  }, [featureAvailability.managerServiceBase, managementKey]);
+
   const refreshQuotaRows = useCallback(
     (targets: AccountRow[]): Promise<void> => {
       const currentBatch = quotaRefreshBatchRef.current;
@@ -7941,6 +7949,7 @@ function AccountsPageInner({
         const batchCooldown = refreshable.some((row) => row.provider === CODEX_CONFIG.type)
           ? { baseline: readCodexCooldownBaseline(), requestReload: () => { cooldownNeedsReload = true; } }
           : undefined;
+        const qwenLoginErrors = new Set<AccountQuotaRefreshOutcome>();
         try {
           const results = await runProviderCredentialTaskPlan<
             AccountRow,
@@ -7959,6 +7968,10 @@ function AccountsPageInner({
                 return { status: 'skipped', reason: 'provider_rate_limit' };
               }
               const outcome = await refreshQuotaForRow(item, 'summary', true, batchCooldown);
+              if (item.provider === QWEN_CONFIG.type && outcome.status === 'error' &&
+                  resolveQuotaRefreshErrorCode(outcome.error) === 'not_logged_in') {
+                qwenLoginErrors.add(outcome);
+              }
               if (outcome.status === 'success' && selectedRowKeyRef.current === item.selectionKey) {
                 selectedDetailSucceeded = true;
               }
@@ -7986,22 +7999,13 @@ function AccountsPageInner({
           const rateLimitSkippedCount = currentResults.filter(
             (result) => result.status === 'skipped' && result.reason === 'provider_rate_limit'
           ).length;
+          const loginStarted = qwenLoginErrors.size > 0 && await launchQwenQuotaLogin();
+          if (!isCurrentBatch()) return;
+          if (loginStarted) showNotification(t('accounts.qwen_console_login_started'), 'info');
           const firstError = currentResults.find(
             (result): result is Extract<AccountQuotaRefreshOutcome, { status: 'error' }> =>
-              result.status === 'error'
+              result.status === 'error' && !(loginStarted && qwenLoginErrors.has(result))
           );
-          if (
-            firstError &&
-            resolveQuotaRefreshErrorCode(firstError.error) === 'not_logged_in' &&
-            refreshable.some((row) => row.provider === QWEN_CONFIG.type) &&
-            featureAvailability.managerServiceBase &&
-            managementKey
-          ) {
-            void startQwenConsoleLogin(
-              featureAvailability.managerServiceBase,
-              managementKey
-            ).catch(() => undefined);
-          }
           const cooldownSyncFailed = !reloaded || currentResults.some(
             (result) => result.status === 'success' && result.cooldownSyncFailed === true
           );
@@ -8016,6 +8020,7 @@ function AccountsPageInner({
           if (selectedDetailSucceeded) {
             setAccountQuotaRefreshRevision((current) => current + 1);
           }
+          if (loginStarted && qwenLoginErrors.size === totalCount) return;
           if (
             taskPlan.length === 1 &&
             currentResults.length === 1 &&
@@ -8030,7 +8035,9 @@ function AccountsPageInner({
               showNotification(
                 t('accounts.quota_refresh_failed', {
                   name,
-                  message: formatQuotaRefreshErrorMessage(firstError.error, t),
+                  message: qwenLoginErrors.has(firstError)
+                    ? t('accounts.qwen_console_login_failed')
+                    : formatQuotaRefreshErrorMessage(firstError.error, t),
                 }),
                 'error'
               );
@@ -8045,11 +8052,13 @@ function AccountsPageInner({
               t('accounts.quota_refresh_result_with_error', {
                 success: successCount,
                 total: totalCount,
-                message: formatQuotaRefreshErrorMessage(firstError.error, t),
+                message: qwenLoginErrors.has(firstError)
+                  ? t('accounts.qwen_console_login_failed')
+                  : formatQuotaRefreshErrorMessage(firstError.error, t),
               }),
               successCount === 0 ? 'error' : 'warning'
             );
-          } else if (rateLimitedSuccessCount > 0 || rateLimitSkippedCount > 0 || cooldownSyncFailed) {
+          } else if (loginStarted || rateLimitedSuccessCount > 0 || rateLimitSkippedCount > 0 || cooldownSyncFailed) {
             showNotification(
               t('accounts.quota_refresh_result', {
                 success: successCount,
@@ -8097,8 +8106,7 @@ function AccountsPageInner({
       backendCredentialQuota,
       connectionFingerprint,
       credentialEvidenceScopeEpoch,
-      featureAvailability.managerServiceBase,
-      managementKey,
+      launchQwenQuotaLogin,
       refreshQuotaForRow,
       showNotification,
       t,
@@ -8141,21 +8149,23 @@ function AccountsPageInner({
         const rawName = row.accountLabel || row.fileName;
         const name = accountDisplayMode === 'full' ? rawName : maskQuotaAccountText(rawName);
         if (result.status === 'error') {
-          if (
-            row.provider === QWEN_CONFIG.type &&
-            resolveQuotaRefreshErrorCode(result.error) === 'not_logged_in' &&
-            featureAvailability.managerServiceBase &&
-            managementKey
-          ) {
-            void startQwenConsoleLogin(
-              featureAvailability.managerServiceBase,
-              managementKey
-            ).catch(() => undefined);
+          const needsQwenLogin = row.provider === QWEN_CONFIG.type &&
+            resolveQuotaRefreshErrorCode(result.error) === 'not_logged_in';
+          if (needsQwenLogin) {
+            const loginStarted = await launchQwenQuotaLogin();
+            if (!isCurrentContext()) return;
+            if (loginStarted) {
+              showNotification(t('accounts.qwen_console_login_started'), 'info');
+              setAccountQuotaRefreshRevision((current) => current + 1);
+              return;
+            }
           }
           showNotification(
             t('accounts.quota_refresh_failed', {
               name,
-              message: formatQuotaRefreshErrorMessage(result.error, t),
+              message: needsQwenLogin
+                ? t('accounts.qwen_console_login_failed')
+                : formatQuotaRefreshErrorMessage(result.error, t),
             }),
             'error'
           );
@@ -8193,8 +8203,7 @@ function AccountsPageInner({
       backendCredentialQuota,
       connectionFingerprint,
       credentialEvidenceScopeEpoch,
-      featureAvailability.managerServiceBase,
-      managementKey,
+      launchQwenQuotaLogin,
       refreshQuotaForRow,
       showNotification,
       syncRefreshedCodexModels,
@@ -11703,7 +11712,7 @@ function AccountsPageInner({
         {!credentialRefreshInProgress ? <IconUserRound size={15} /> : null}
       </Button>
     ) : null;
-    const reauthButton = needsReauth && !standingReauthAvailable ? (
+    const reauthButton = needsReauth && !standingReauthAvailable && supportsAccountReauthButton(row.provider) ? (
       <Button
         variant="secondary"
         size="sm"
@@ -13406,7 +13415,7 @@ function AccountsPageInner({
         }
         footer={
           <div className={styles.drawerActions}>
-            {detailView.health.status === 'reauth' ? (
+            {detailView.health.status === 'reauth' && supportsAccountReauthButton(selectedRow.provider) ? (
               <Button
                 variant="primary"
                 onClick={() => handleReauthAccount(selectedRow.raw)}

@@ -17,6 +17,8 @@ Specification: [#52](https://github.com/williamxhero/CPA-Manager-Plus-ex/issues/
 
 Double-click `deploy-cpamp.cmd` for default parameters (it pauses to keep the result visible). It does not auto-elevate: an unelevated real deployment aborts with clear instructions. Right-click the `.cmd` and select **Run as Administrator** when ready. For Task Scheduler, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<absolute-path>\deploy-cpamp.ps1" ...`, with highest privileges and the appropriate explicit paths.
 
+For Qwen quota renewal, run `.\ops\windows\install-qwen-console-login-tasks.ps1` from the Windows account that owns the existing `QwenQuotaRefresh` task. The on-demand tasks open official CLI authorization in that account's desktop session and start the normal cache refresh after authorization succeeds. The Manager service has permission to run the tasks.
+
 A rehearsal-only example, using an **operator-created isolated installation**, not a live service:
 
 ```powershell

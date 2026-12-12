@@ -1,7 +1,9 @@
 package qwenconsolelogin
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -17,32 +19,24 @@ import (
 )
 
 const (
-	routePath           = "/usage-service/qwen-console-login"
-	defaultDeployDir    = `C:\ProgramData\cpa-qwen-quota`
-	defaultBlPath       = `C:\ProgramData\bailian-cli\bl.cmd`
-	launchCooldown        = 45 * time.Second
+	routePath      = "/usage-service/qwen-console-login"
+	launchCooldown = 45 * time.Second
 )
 
-// Handler starts the official Bailian console browser login for Coding Plan
-// quota refresh. Scheduled refresh stays silent; only this interactive path
-// opens a browser. Fixed argv only — no shell interpolation of caller input.
+// Handler requests official Bailian console login in the interactive Windows session.
 type Handler struct {
 	App *app.Context
 
-	deployDir string
-	blPath    string
-	now       func() time.Time
-	start     func(blPath, site string) (int, error)
+	now   func() time.Time
+	start func(context.Context, string) error
 
-	mu       sync.Mutex
-	lastAt   time.Time
-	lastPID  int
+	mu     sync.Mutex
+	lastAt map[string]time.Time
 }
 
 type startResponse struct {
 	Started     bool   `json:"started"`
 	AlreadyOpen bool   `json:"alreadyOpen,omitempty"`
-	PID         int    `json:"pid,omitempty"`
 	ConsoleSite string `json:"consoleSite"`
 }
 
@@ -75,7 +69,6 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		switch strings.ToLower(strings.TrimSpace(body.ConsoleSite)) {
 		case "", "domestic":
-			site = "domestic"
 		case "international":
 			site = "international"
 		default:
@@ -87,30 +80,26 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.clock()
-	if !h.lastAt.IsZero() && now.Sub(h.lastAt) < launchCooldown && h.lastPID > 0 {
+	if last := h.lastAt[site]; !last.IsZero() && now.Sub(last) < launchCooldown {
 		w.Header().Set("Cache-Control", "no-store")
-		response.JSON(w, http.StatusOK, startResponse{Started: true, AlreadyOpen: true, PID: h.lastPID, ConsoleSite: site})
+		response.JSON(w, http.StatusOK, startResponse{Started: true, AlreadyOpen: true, ConsoleSite: site})
 		return
 	}
 
-	bl := h.resolveBlPath()
-	if _, err := os.Stat(bl); err != nil {
-		response.Error(w, http.StatusFailedDependency, err)
-		return
-	}
 	start := h.start
 	if start == nil {
 		start = startConsoleLogin
 	}
-	pid, err := start(bl, site)
-	if err != nil {
-		response.Error(w, http.StatusInternalServerError, err)
+	if err := start(r.Context(), site); err != nil {
+		response.Error(w, http.StatusFailedDependency, errTaskUnavailable)
 		return
 	}
-	h.lastAt = now
-	h.lastPID = pid
+	if h.lastAt == nil {
+		h.lastAt = make(map[string]time.Time)
+	}
+	h.lastAt[site] = now
 	w.Header().Set("Cache-Control", "no-store")
-	response.JSON(w, http.StatusOK, startResponse{Started: true, PID: pid, ConsoleSite: site})
+	response.JSON(w, http.StatusOK, startResponse{Started: true, ConsoleSite: site})
 }
 
 func (h *Handler) clock() time.Time {
@@ -120,42 +109,25 @@ func (h *Handler) clock() time.Time {
 	return time.Now()
 }
 
-func (h *Handler) resolveBlPath() string {
-	if strings.TrimSpace(h.blPath) != "" {
-		return h.blPath
+func startConsoleLogin(ctx context.Context, site string) error {
+	var task string
+	switch site {
+	case "domestic":
+		task = `\CPA-QwenConsoleLogin-Domestic`
+	case "international":
+		task = `\CPA-QwenConsoleLogin-International`
+	default:
+		return errInvalidConsoleSite
 	}
-	dir := h.deployDir
-	if dir == "" {
-		dir = defaultDeployDir
-	}
-	configPath := filepath.Join(dir, "refresh.config.json")
-	raw, err := os.ReadFile(configPath)
-	if err == nil {
-		var cfg struct {
-			BlPath string `json:"blPath"`
-		}
-		if json.Unmarshal(raw, &cfg) == nil {
-			if path := strings.TrimSpace(cfg.BlPath); path != "" {
-				return path
-			}
-		}
-	}
-	return defaultBlPath
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	// A Windows service cannot open a browser in the interactive desktop.
+	scheduler := filepath.Join(os.Getenv("SystemRoot"), "System32", "schtasks.exe")
+	return exec.CommandContext(ctx, scheduler, "/Run", "/TN", task).Run()
 }
 
-func startConsoleLogin(blPath, site string) (int, error) {
-	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), `System32\cmd.exe`), "/c", blPath, "auth", "login", "--console", "--console-site", site)
-	if err := cmd.Start(); err != nil {
-		return 0, err
-	}
-	return cmd.Process.Pid, nil
-}
-
-type plainError string
-
-func (e plainError) Error() string { return string(e) }
-
-const (
-	errUnsupportedPlatform = plainError("qwen_console_login_windows_only")
-	errInvalidConsoleSite  = plainError("qwen_console_login_invalid_site")
+var (
+	errUnsupportedPlatform = errors.New("qwen_console_login_windows_only")
+	errInvalidConsoleSite  = errors.New("qwen_console_login_invalid_site")
+	errTaskUnavailable     = errors.New("qwen_console_login_task_unavailable")
 )

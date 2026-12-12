@@ -41,6 +41,7 @@ export function CredentialQuotaPanel({
     error?: string;
     busy?: boolean;
     progress?: RefreshProgress;
+    consoleLogin?: 'started' | 'failed';
   }>({ context });
   const data = view.context === context ? view.data : undefined;
   const busy = view.context === context && view.busy;
@@ -92,23 +93,23 @@ export function CredentialQuotaPanel({
   const failureText = failedCode
     ? t(`accounts.quota_refresh_error_${failedCode}`, { defaultValue: '' })
     : '';
-  const sourceReason = failureText || data?.reason;
-  const needsConsoleLogin = failedCode === 'not_logged_in';
-  const loginLaunch = useRef<string>('');
-  useEffect(() => {
-    if (!usable || !needsConsoleLogin || !base || !managementKey) return;
-    const key = `${base}|${managementKey}|${authIndex ?? ''}|${failedCode}`;
-    if (loginLaunch.current === key) return;
-    loginLaunch.current = key;
+  const sourceReason = failureText || (data?.reason === 'account_authority_unverified'
+    ? t('accounts.quota_refresh_error_account_authority_unverified')
+    : data?.reason);
+  const needsConsoleLogin = data?.protocol === 'qwen-coding-plan-cli' && failedCode === 'not_logged_in';
+  const requestConsoleLogin = async (signal: AbortSignal): Promise<'started' | 'failed'> => {
+    const result = await startQwenConsoleLogin(base, managementKey, signal).catch(() => undefined);
+    return result?.started ? 'started' : 'failed';
+  };
+  const launchConsoleLogin = async () => {
+    if (!usable || busy || !needsConsoleLogin || current.current !== context) return;
+    pending.current?.abort();
     const abort = new AbortController();
-    void startQwenConsoleLogin(base, managementKey, abort.signal).catch(() => {
-      /* Keep the login control; launch failure is not a quota reading. */
-    });
-    return () => abort.abort();
-  }, [usable, needsConsoleLogin, base, managementKey, authIndex, failedCode]);
-  const launchConsoleLogin = () => {
-    if (!usable || !base || !managementKey) return;
-    void startQwenConsoleLogin(base, managementKey).catch(() => undefined);
+    pending.current = abort;
+    setView({ context, data, busy: true });
+    const consoleLogin = await requestConsoleLogin(abort.signal);
+    if (!abort.signal.aborted && current.current === context)
+      setView({ context, data, consoleLogin });
   };
   const refresh = async () => {
     if (!usable || !data || busy || current.current !== context) return;
@@ -155,10 +156,16 @@ export function CredentialQuotaPanel({
         undefined,
         abort.signal
       );
+      if (!valid()) return;
+      const consoleLogin = next.protocol === 'qwen-coding-plan-cli' &&
+        next.attempt?.errorCode === 'not_logged_in'
+        ? await requestConsoleLogin(abort.signal)
+        : undefined;
       if (valid())
         setView({
           context,
           data: next,
+          consoleLogin,
           error:
             job?.state === 'running' || job?.state === 'discarded'
               ? 'quota_query_not_completed'
@@ -238,7 +245,7 @@ export function CredentialQuotaPanel({
             {t(busy ? 'credential_policy.querying' : 'credential_policy.backend_refresh')}
           </Button>
           {needsConsoleLogin && (
-            <Button variant="secondary" size="sm" type="button" onClick={launchConsoleLogin}>
+            <Button variant="secondary" size="sm" type="button" disabled={busy} onClick={() => void launchConsoleLogin()}>
               {t('accounts.qwen_console_login')}
             </Button>
           )}
@@ -246,6 +253,11 @@ export function CredentialQuotaPanel({
       )}
       {view.context === context && view.progress && (
         <p role="status">{t('credential_policy.progress', { ...view.progress })}</p>
+      )}
+      {view.context === context && view.consoleLogin && (
+        <p role={view.consoleLogin === 'started' ? 'status' : 'alert'}>
+          {t(`accounts.qwen_console_login_${view.consoleLogin}`)}
+        </p>
       )}
       {view.context === context && view.error && data && <p role="alert">{view.error}</p>}
     </section>
