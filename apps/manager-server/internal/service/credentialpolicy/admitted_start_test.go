@@ -12,6 +12,54 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/testutil"
 )
 
+func TestReissuedPluginQueryCapturesFreshPrerequisiteWithoutOAuthLookup(t *testing.T) {
+	ctx := context.Background()
+	cfg := testutil.NewConfig(t)
+	db := testutil.NewStore(t, cfg)
+	installation, err := db.CredentialPolicyInstallation(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed, _ := windowEvidence(t)
+	old := observed.Source
+	old.Protocol = "opencode-go-usage"
+	old.AccountProvenance = "selected_key_subscription"
+	old.SourceID = "plugin-fixture"
+	old.SubjectID = old.Targets[0].ResourceID
+	id := p.SubjectID(old)
+	state := p.Status{Source: old, SubjectID: id, Owner: p.OwnerNamespace + installation, Generation: 2, Enabled: true}
+	raw, _ := json.Marshal(struct {
+		p.Status
+		Issued cq.Source `json:"issuedSource"`
+	}{state, old})
+	if err := db.SaveCredentialPolicy(ctx, store.CredentialPolicyRecord{ID: id, Generation: 2, Document: string(raw)}, 0); err != nil {
+		t.Fatal(err)
+	}
+	current := old
+	current.Targets = append(old.Targets[:0:0], old.Targets...)
+	current.Targets[0].Incarnation = uuid.NewString()
+	id = p.SubjectID(current)
+	current.Scope.BootEpoch = uuid.NewString()
+	current.Scope.Revision++
+	current.AuthIndex = "current-runtime-selector"
+	q := cq.Query{SourceID: current.SourceID, SubjectID: current.SubjectID, Binding: current.Binding, AuthIndex: current.AuthIndex, SourceVersion: current.SourceVersion, Version: 1}
+	job := cq.Job{ID: uuid.NewString(), State: "running", Query: q}
+	jobDoc, _ := json.Marshal(job)
+	sourceDoc, _ := json.Marshal(current)
+	attemptDoc, _ := json.Marshal(map[string]any{"queryId": job.ID, "queryStatus": "running"})
+	if err := db.BeginCredentialQuota(ctx, store.CredentialQuotaRecord{ID: id, Version: 1, Source: string(sourceDoc), Attempt: string(attemptDoc)}, 0, job.ID, string(jobDoc), false); err != nil {
+		t.Fatal(err)
+	}
+	svc := p.New(db, nil, nil) // any remote fallback is unavailable
+	if err := svc.CaptureAdmittedCredentialQueryStart(ctx, q, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	fence, err := db.CredentialPolicyQuery(ctx, job.ID)
+	if err != nil || fence.Enabled || fence.Generation != 0 || fence.SubjectID != id {
+		t.Fatal("expected isolated current prerequisite", err)
+	}
+}
+
 // Local SQLite/trusted admitted-Job seam ONLY: synthetic source descriptors,
 // existing OFF record, no positive ON, no Core ACK or routing claim.
 func TestAdmittedKnownOFFCapturesOriginalGenerationAcrossIssuedScopeWithoutIO(t *testing.T) {

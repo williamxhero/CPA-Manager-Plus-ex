@@ -260,12 +260,12 @@ func sourcesFromInventory(n *rc.Negotiated) ([]Source, error) {
 		if !found {
 			return nil, ErrIdentity
 		}
-		if source.State == "ready" && source.Protocol != "codex-oauth-wham" && source.Protocol != "opencode-go-usage" && source.Protocol != "qwen-coding-plan-cli" && source.Protocol != "antigravity-oauth-quota-summary" {
+		if source.State == "ready" && source.Protocol != "codex-oauth-wham" && source.Protocol != "opencode-go-usage" && source.Protocol != "qwen-coding-plan-cli" && source.Protocol != "qwen-token-plan-cli" && source.Protocol != "antigravity-oauth-quota-summary" {
 			return nil, ErrIdentity
 		}
 		for _, row := range n.Snapshot.Resources {
 			if row.ResourceID == source.Targets[0].ResourceID && source.State == "ready" {
-				if source.Protocol == "codex-oauth-wham" && row.Family != "codex" || source.Protocol == "opencode-go-usage" && row.Family != "opencode-go" || source.Protocol == "qwen-coding-plan-cli" && row.Family != "qwen" || source.Protocol == "antigravity-oauth-quota-summary" && row.Family != "antigravity" {
+				if source.Protocol == "codex-oauth-wham" && row.Family != "codex" || source.Protocol == "opencode-go-usage" && row.Family != "opencode-go" || (source.Protocol == "qwen-coding-plan-cli" || source.Protocol == "qwen-token-plan-cli") && row.Family != "qwen" || source.Protocol == "antigravity-oauth-quota-summary" && row.Family != "antigravity" {
 					return nil, ErrIdentity
 				}
 			}
@@ -620,7 +620,7 @@ var qwenCodingPlanFailureCodes = map[string]struct{}{
 }
 
 func attemptErrorCode(protocol, queryStatus, coreCode string) string {
-	if protocol == "qwen-coding-plan-cli" && queryStatus != "success" {
+	if (protocol == "qwen-coding-plan-cli" || protocol == "qwen-token-plan-cli") && queryStatus != "success" {
 		if _, ok := qwenCodingPlanFailureCodes[coreCode]; ok {
 			return coreCode
 		}
@@ -700,6 +700,10 @@ func valid(r CoreObservation, s Source) bool {
 				if len(names) != 2 || !names["primary"] || !names["secondary"] {
 					return false
 				}
+			} else if r.Protocol == "qwen-token-plan-cli" {
+				if len(names) != 1 || !names["monthly"] {
+					return false
+				}
 			} else {
 				if len(names) != 3 || !names["rolling"] || !names["weekly"] || !names["monthly"] {
 					return false
@@ -721,7 +725,7 @@ func validProvenance(protocol, account, timestamp string) bool {
 		return account == "selected_oauth_project" && timestamp == "upstream_http_date"
 	case "opencode-go-usage":
 		return account == "selected_key_subscription" && timestamp == "upstream_http_date"
-	case "qwen-coding-plan-cli":
+	case "qwen-coding-plan-cli", "qwen-token-plan-cli":
 		return account == "configured_cli_profile" && timestamp == "local_cli_acquisition_time"
 	default:
 		return false

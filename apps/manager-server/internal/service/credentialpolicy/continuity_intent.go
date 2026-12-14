@@ -9,6 +9,12 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
 )
 
+// Plugin subscriptions cannot present a native OAuth refresh certificate.
+// Their newly issued subjects require an independent prerequisite query.
+func supportsNativeContinuity(src cq.Source) bool {
+	return src.Protocol != "opencode-go-usage" && src.Protocol != "qwen-coding-plan-cli" && src.Protocol != "qwen-token-plan-cli"
+}
+
 // Current producer certification supports only single-target native refresh,
 // preserving issued resource_id and membership. This narrows SEARCH ONLY; the
 // exact sealed full-version Core certificate remains mandatory for authority.
@@ -20,6 +26,9 @@ func refreshCandidate(previous, current cq.Binding) bool {
 // No credential-version arithmetic, file/name/index/account-label inference.
 // Old evidence/fences are discarded, never promoted to the rebound generation.
 func (s *Service) certifiedIntent(ctx context.Context, current cq.Source, record store.CredentialPolicyRecord) (store.CredentialPolicyRecord, error) {
+	if !supportsNativeContinuity(current) {
+		return record, nil
+	}
 	if record.Document != "" {
 		var saved Status
 		if unmarshalPolicyDocument([]byte(record.Document), &saved) != nil {

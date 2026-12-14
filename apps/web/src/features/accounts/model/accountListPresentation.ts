@@ -729,10 +729,13 @@ const getAvailableCodexQuotaAtMs = (
   row: AccountRow,
   windows: AccountListQuotaWindowInput[]
 ): number | null => {
-  if (row.provider !== 'codex') return null;
+  const provider = row.provider;
+  if (provider !== 'codex' && provider !== 'qwen' && provider !== 'opencode-go') return null;
+  const required = new Set(provider === 'codex' ? [] : ['rolling', 'weekly', 'monthly']);
   let oldestAtMs: number | null = null;
   for (const window of windows) {
-    if (window.source !== 'codex' || !window.key.startsWith('codex:')) continue;
+    if (window.source !== provider || !window.key.startsWith(provider + ':')) continue;
+    required.delete(window.key.slice(provider.length + 1));
     const { observedAtMs, remainingPercent } = window;
     if (
       observedAtMs == null ||
@@ -746,7 +749,7 @@ const getAvailableCodexQuotaAtMs = (
     // Every credential window must have been observed after the request.
     oldestAtMs = oldestAtMs === null ? observedAtMs : Math.min(oldestAtMs, observedAtMs);
   }
-  return oldestAtMs;
+  return required.size === 0 ? oldestAtMs : null;
 };
 
 const getAvailableQuotaBasisLabelKey = (row: AccountRow): string => {
@@ -1183,7 +1186,7 @@ const resolveHealthStatus = (
       tooltipKey: 'accounts.health_tip_available',
       tooltipParams: {
         detail: fromCredentialWindow
-          ? 'Codex'
+          ? row.provider === 'codex' ? 'Codex' : row.provider
           : getFirstDetail(row.quota.source, row.quota.resetLabel),
       },
       reasonKey: 'accounts.health_reason_available',

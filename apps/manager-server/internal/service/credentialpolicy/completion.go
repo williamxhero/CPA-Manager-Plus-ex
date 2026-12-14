@@ -57,7 +57,7 @@ func (s *Service) captureCredentialQueryStart(ctx context.Context, q cq.Query, a
 			if unmarshalPolicyDocument([]byte(record.Document), &saved) != nil {
 				return ErrInput
 			}
-			if hasSourceAuthority(saved.Source) && saved.AuthorityReboundTo == "" && saved.SourceVersion == q.SourceVersion && refreshCandidate(saved.Binding, q.Binding) {
+			if supportsNativeContinuity(saved.Source) && hasSourceAuthority(saved.Source) && saved.AuthorityReboundTo == "" && saved.SourceVersion == q.SourceVersion && refreshCandidate(saved.Binding, q.Binding) {
 				candidate = true
 				break
 			}

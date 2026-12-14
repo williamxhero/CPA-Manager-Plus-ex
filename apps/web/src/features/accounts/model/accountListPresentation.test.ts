@@ -546,6 +546,18 @@ describe('accountListPresentation', () => {
       observedAtMs: 4_000,
     } as const;
 
+    it.each(['opencode-go', 'qwen'] as const)('retires a stale 429 for %s only on complete positive windows', (provider) => {
+      const account = makeRow({ ...row, provider });
+      const windows = ['rolling', 'weekly', 'monthly'].map(name => ({
+        ...weekly, source: provider, key: provider + ':' + name,
+      }));
+      const present = (quotaWindows: typeof windows) => buildAccountListItem(account, { requestEvidence, quotaWindows });
+      expect(present(windows.slice(1)).health.status).toBe('limited');
+      const recovered = present(windows);
+      expect(recovered.health.status).toBe('available');
+      expect(recovered.recommendation.hasRecommendation).toBe(false);
+    });
+
     it('uses a newer available credential window to retire the request and its advice', () => {
       const item = buildAccountListItem(row, { requestEvidence, quotaWindows: [weekly] });
 

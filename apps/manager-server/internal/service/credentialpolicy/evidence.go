@@ -53,7 +53,7 @@ func validProvenance(protocol, account, timestamp string) bool {
 		return account == "selected_oauth_account" && timestamp == "upstream_http_date"
 	case "opencode-go-usage":
 		return account == "selected_key_subscription" && timestamp == "upstream_http_date"
-	case "qwen-coding-plan-cli":
+	case "qwen-coding-plan-cli", "qwen-token-plan-cli":
 		return account == "configured_cli_profile" && timestamp == "local_cli_acquisition_time"
 	default:
 		return false
@@ -138,6 +138,10 @@ func ValidateCredentialEvidence(status cq.Status, now time.Time) EvidenceDecisio
 	if names := groups[""]; len(names) != 0 {
 		if core.Protocol == "codex-oauth-wham" {
 			if !names["primary"] || len(names) > 2 || (len(names) == 2 && !names["secondary"]) || (len(names) == 1 && core.Complete) {
+				return noEvidence("incomplete_evidence")
+			}
+		} else if core.Protocol == "qwen-token-plan-cli" {
+			if len(names) != 1 || !names["monthly"] {
 				return noEvidence("incomplete_evidence")
 			}
 		} else {
