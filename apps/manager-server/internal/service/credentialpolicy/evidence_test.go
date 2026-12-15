@@ -51,6 +51,26 @@ func TestCredentialEvidenceCodexPrimaryWithoutSecondaryCanPause(t *testing.T) {
 	}
 }
 
+func TestCredentialEvidenceVerifiedSingleWeeklyRecovery(t *testing.T) {
+	status, now := windowEvidence(t)
+	var core cq.CoreObservation
+	if err := json.Unmarshal([]byte(status.Attempt.WindowsJSON), &core); err != nil {
+		t.Fatal(err)
+	}
+	core.Windows = core.Windows[:1]
+	core.PlanType, core.WindowInventoryComplete = "pro", new(true)
+	core.Windows[0].LimitWindowSeconds = 604800
+	for _, want := range []string{"pause", "recover"} {
+		raw, _ := json.Marshal(core)
+		status.Attempt.WindowsJSON = string(raw)
+		if d := policy.ValidateCredentialEvidence(status, now); d.Action != want {
+			t.Fatalf("want %s, got %+v", want, d)
+		}
+		core.Windows[0].UsedPercent, core.Windows[0].RemainingFraction = 0, 1
+		core.RecoveryEligible = true
+	}
+}
+
 func TestCredentialEvidenceRecoveryRecomputesEveryScopedWindow(t *testing.T) {
 	status, now := windowEvidence(t)
 	var core cq.CoreObservation

@@ -137,7 +137,7 @@ func ValidateCredentialEvidence(status cq.Status, now time.Time) EvidenceDecisio
 	// whole/global reason. Only the complete global scope can vote here.
 	if names := groups[""]; len(names) != 0 {
 		if core.Protocol == "codex-oauth-wham" {
-			if !names["primary"] || len(names) > 2 || (len(names) == 2 && !names["secondary"]) || (len(names) == 1 && core.Complete) {
+			if !names["primary"] || len(names) > 2 || (len(names) == 2 && !names["secondary"]) || (len(names) == 1 && core.Complete && !core.SingleWeeklyCodex()) {
 				return noEvidence("incomplete_evidence")
 			}
 		} else if core.Protocol == "qwen-token-plan-cli" {

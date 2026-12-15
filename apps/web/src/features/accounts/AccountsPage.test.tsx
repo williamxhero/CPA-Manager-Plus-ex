@@ -28017,6 +28017,27 @@ describe('AccountsPage replacement flows', () => {
     expect(mocks.invalidateModels).toHaveBeenCalledWith(file, modelQueryStatus === 'success' ? 'success' : 'not_updated', false);
   });
 
+  it('reloads the Core cooldown after a selected host quota refresh', async () => {
+    const authIndex = '0123456789abcdef';
+    const file = makeCodexFile('paused.json', authIndex, 'bound@example.com');
+    mocks.files = [{ ...file, unavailable: true, status: 'error', status_message: 'usage_limit_reached' }];
+    installHostQuotaHarness({
+      authIndex, queryVersion: 7,
+      planAfterRefresh: () => ({ planType: 'pro', observedAtMs: Date.now(), limitWindowSeconds: 604800, windowInventoryComplete: true }),
+    });
+    const renderer = await renderAccountsPage();
+    mocks.loadFiles.mockClear();
+    mocks.loadFiles.mockImplementationOnce(async () => {
+      mocks.files = [{ ...file, unavailable: false, status: 'active', status_message: '' }];
+      return mocks.files;
+    });
+    await act(async () => {
+      findAccountCardButtonByAriaLabel(renderer, getAuthFileSelectionKey(file), 'accounts.refresh_quota').props.onClick();
+    });
+    await flushPromises();
+    expect(mocks.loadFiles).toHaveBeenCalledExactlyOnceWith({ silent: true, throwOnError: true });
+  });
+
   it('resolves the selected Codex refresh plan consistently in list, detail and filter', async () => {
     const authIndex = '0123456789abcdef';
     const at = Date.now();

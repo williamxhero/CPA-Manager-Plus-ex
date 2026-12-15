@@ -2,12 +2,62 @@ package fullrefresh
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"sort"
 	"time"
 
 	cq "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/credentialquota"
+	rc "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/service/resourcecapability"
 )
+
+// A newer manual or scheduled acquisition covers the periodic check, but a
+// pre-reset read can never consume the provider's earlier reset-time check.
+func quotaRecheckDue(h rc.QuotaRecheck, lastStart, now int64) int64 {
+	if h.ObservedAtMS <= 0 || h.PublishedAtMS <= 0 || h.PublishedAtMS > now ||
+		(h.RecheckAtMS != 0 && h.RecheckAtMS <= h.ObservedAtMS) {
+		return 0
+	}
+	if reset := max(h.RecheckAtMS, h.PublishedAtMS); h.RecheckAtMS > 0 && reset <= now && lastStart < reset {
+		return reset
+	}
+	const interval = int64(12 * time.Hour / time.Millisecond)
+	if anchor := max(h.PublishedAtMS, lastStart); anchor <= now-interval {
+		return anchor + interval
+	}
+	return 0
+}
+
+// Manager-owned gates may lack a typed deadline. A stored exhausted window
+// can schedule a new acquisition but can never release a pause.
+func exhaustedWindowReset(row SourceStatus, after int64) int64 {
+	q := row.Request.Credential
+	var obs cq.CoreObservation
+	if q == nil || row.LastSuccess == nil || row.LastSuccess.QueryStatus != "success" ||
+		json.Unmarshal([]byte(row.LastSuccess.WindowsJSON), &obs) != nil ||
+		obs.SourceVersion != q.SourceVersion || !reflect.DeepEqual(obs.Targets, q.Targets) {
+		return 0
+	}
+	var earliest int64
+	for _, w := range obs.Windows {
+		if w.Model != "" || w.RemainingFraction != 0 || (w.SourceStatus != "rate-limited" && w.UsedPercent != 100) {
+			continue
+		}
+		reset, err := time.Parse(time.RFC3339Nano, w.ResetAt)
+		if err == nil && reset.UnixMilli() > after && (earliest == 0 || reset.UnixMilli() < earliest) {
+			earliest = reset.UnixMilli()
+		}
+	}
+	return earliest
+}
+
+func (s *Service) quotaRecheckPending(ctx context.Context, q cq.Query, requiredFrom int64) (bool, error) {
+	if time.Now().UnixMilli() < requiredFrom {
+		return false, nil
+	}
+	start, err := s.Credential.RecheckQueryStartedAt(ctx, q)
+	return start < requiredFrom, err
+}
 
 // scheduleQuotaRechecks uses the same source queue and durable terminal credit
 // as manual and hourly acquisitions. Core alone interprets the observation.
@@ -29,9 +79,7 @@ func (s *Service) scheduleQuotaRechecks(ctx context.Context, inv Inventory, now 
 	due := make(map[string]dueSource, len(hints))
 	for _, hint := range hints {
 		row, ok := byIndex[hint.AuthIndex]
-		if !ok || row.RetryNotBeforeMS > now || hint.ResetID == "" ||
-			hint.ObservedAtMS <= 0 || hint.RecheckAtMS <= hint.ObservedAtMS || hint.PublishedAtMS <= 0 ||
-			hint.PublishedAtMS > now || hint.RecheckAtMS > now {
+		if !ok || row.RetryNotBeforeMS > now || hint.ResetID == "" {
 			continue
 		}
 		q := row.Request.Credential
@@ -39,10 +87,15 @@ func (s *Service) scheduleQuotaRechecks(ctx context.Context, inv Inventory, now 
 			hint.SourceVersion != q.SourceVersion || hint.SourceID != q.SourceID || hint.SubjectID != q.SubjectID {
 			continue
 		}
-		// A query starting before the reset or the publication of this exact
-		// gate generation does not count. One acquisition can cover multiple
-		// due windows, including concurrent manual or ordinary hourly reads.
-		requiredFrom := max(hint.RecheckAtMS, hint.PublishedAtMS)
+		start, err := s.Credential.RecheckQueryStartedAt(ctx, *q)
+		if err != nil {
+			continue
+		}
+		if hint.RecheckAtMS == 0 {
+			hint.RecheckAtMS = exhaustedWindowReset(row, max(hint.ObservedAtMS, start))
+		}
+		// StartRecheck checks coverage again under the publication lock.
+		requiredFrom := quotaRecheckDue(hint, start, min(now, time.Now().UnixMilli()))
 		if due[hint.AuthIndex].requiredFrom < requiredFrom {
 			due[hint.AuthIndex] = dueSource{row, requiredFrom}
 		}
@@ -67,22 +120,8 @@ func (s *Service) scheduleQuotaRechecks(ctx context.Context, inv Inventory, now 
 		if ctx.Err() != nil || taken == maxRechecksPerCycle {
 			return
 		}
-		q := row.Request.Credential
-		if ready, err := s.quotaRecheckPending(ctx, *q, candidate.requiredFrom); err != nil || !ready {
-			continue
-		}
 		if _, err := s.startKnownSource(ctx, inv, row, row.Request, Recovery, candidate.requiredFrom); err == nil {
 			taken++
 		}
 	}
-}
-
-func (s *Service) quotaRecheckPending(ctx context.Context, q cq.Query, requiredFrom int64) (bool, error) {
-	// A synthetic scheduler tick must not grant acquisition before the real
-	// host clock reaches the provider's reported reset.
-	if time.Now().UnixMilli() < requiredFrom {
-		return false, nil
-	}
-	start, err := s.Credential.RecheckQueryStartedAt(ctx, q)
-	return start < requiredFrom, err
 }

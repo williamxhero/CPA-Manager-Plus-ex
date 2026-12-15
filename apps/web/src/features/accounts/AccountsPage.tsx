@@ -7638,7 +7638,15 @@ function AccountsPageInner({
           const refreshed = await refreshHostCredentialQuota(
             String(row.authIndex), row.provider === CODEX_CONFIG.type ? row.raw : undefined
           );
-          return { status: refreshed ? 'success' : 'ignored' };
+          if (!refreshed) return { status: 'ignored' };
+          // The host read may also have released Core's routing cooldown.
+          // Read the committed credential state once per batch.
+          if (batchCooldown) {
+            batchCooldown.requestReload();
+          } else if (syncCooldown && !(await reloadCooldownState(true))) {
+            return { status: 'success', cooldownSyncFailed: true };
+          }
+          return { status: 'success' };
         };
         try {
           return await refreshViaCommonChannel();
@@ -7946,7 +7954,9 @@ function AccountsPageInner({
         let selectedDetailSucceeded = false;
         const cooldownScope = cooldownScopeGenerationRef.current;
         let cooldownNeedsReload = false;
-        const batchCooldown = refreshable.some((row) => row.provider === CODEX_CONFIG.type)
+        const batchCooldown = backendCredentialQuota
+          ? { baseline: Promise.resolve(null), requestReload: () => { cooldownNeedsReload = true; } }
+          : refreshable.some((row) => row.provider === CODEX_CONFIG.type)
           ? { baseline: readCodexCooldownBaseline(), requestReload: () => { cooldownNeedsReload = true; } }
           : undefined;
         const qwenLoginErrors = new Set<AccountQuotaRefreshOutcome>();

@@ -598,7 +598,10 @@ func (s *Service) run(job Job, source Source, id, flight string, started time.Ti
 	doc, _ := json.Marshal(job)
 	s.mu.Lock()
 	var cover []store.CredentialQuotaScheduleCoverage
-	if job.State == "complete" && readCompleted && ctx.Err() != context.Canceled && source.Protocol == "codex-oauth-wham" && source.AccountProvenance == "selected_oauth_account" {
+	if job.State == "complete" && readCompleted && ctx.Err() != context.Canceled &&
+		((source.Protocol == "codex-oauth-wham" && source.AccountProvenance == "selected_oauth_account") ||
+			(source.Protocol == "opencode-go-usage" && source.AccountProvenance == "selected_key_subscription") ||
+			((source.Protocol == "qwen-coding-plan-cli" || source.Protocol == "qwen-token-plan-cli") && source.AccountProvenance == "configured_cli_profile")) {
 		cover = append(cover, store.CredentialQuotaScheduleCoverage{Key: recheckCoverageKey(job.Query), StartedAtMS: started.UnixMilli()})
 	}
 	committed, saved := s.Store.CompleteCredentialQuotaSnapshot(writeCtx, id, job.Query.Version, job.ID, string(a), string(doc), obs.QueryStatus == "success", cover...)
@@ -627,6 +630,16 @@ func attemptErrorCode(protocol, queryStatus, coreCode string) string {
 	}
 	return "QUOTA_" + strings.ToUpper(queryStatus)
 }
+
+// SingleWeeklyCodex requires the host to have verified the absent slots.
+func (r CoreObservation) SingleWeeklyCodex() bool {
+	return r.Protocol == "codex-oauth-wham" && r.AccountProvenance == "selected_oauth_account" &&
+		(r.PlanType == "pro" || r.PlanType == "plus" || r.PlanType == "prolite") &&
+		r.Complete && r.WindowInventoryComplete != nil && *r.WindowInventoryComplete &&
+		len(r.Windows) == 1 && r.Windows[0].Name == "primary" && r.Windows[0].Model == "" &&
+		r.Windows[0].LimitWindowSeconds == 604800
+}
+
 func valid(r CoreObservation, s Source) bool {
 	if r.ProtocolVersion != 1 {
 		return false
@@ -697,7 +710,7 @@ func valid(r CoreObservation, s Source) bool {
 	if r.Complete {
 		for _, names := range groups {
 			if r.Protocol == "codex-oauth-wham" {
-				if len(names) != 2 || !names["primary"] || !names["secondary"] {
+				if !r.SingleWeeklyCodex() && (len(names) != 2 || !names["primary"] || !names["secondary"]) {
 					return false
 				}
 			} else if r.Protocol == "qwen-token-plan-cli" {
