@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -96,50 +95,48 @@ func TestNewAPITokenUsageMatchApplyAndReadback(t *testing.T) {
 	server := New(cfg, db, collector.NewManager(cfg, db))
 	server.AppContext().BalanceMatcher = balancematch.New(server.AppContext().OfficialBalanceService, balancematch.Options{Network: network, HostInterval: time.Millisecond})
 	server.AppContext().OfficialBalanceService.Querier = balance.NewWithNetwork(network)
-	h := server.Handler()
-	binding := "{" + balanceBinding + "}"
-	call := func(method, path, body string, code int) *httptest.ResponseRecorder {
+	binding := newAPITestBinding(t, server.Handler())
+	svc := server.AppContext().OfficialBalanceService
+	check := func(value any) {
 		t.Helper()
-		rr := testutil.Request(t, h, method, path, body, testutil.AdminKey)
-		testutil.RequireStatus(t, rr, code)
-		if strings.Contains(rr.Body.String(), oldKey) {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), oldKey) {
 			t.Fatal("credential appeared in a response")
 		}
-		return rr
 	}
-	const matchPath = balancePath + "/match"
-	var matched balancematch.Result
-	testutil.DecodeJSON(t, call("POST", matchPath, `{"binding":`+binding+`,"apply":true}`, 200), &matched)
+	matched, err := server.AppContext().BalanceMatcher.Match(t.Context(), balancematch.Request{Binding: binding, Apply: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(matched)
 	if !matched.Applied || matched.Status != "matched" || matched.Adapter != balance.NewAPITokenUsageV1 || matched.Endpoint != base+balance.NewAPITokenUsagePath {
 		t.Fatalf("relay source not matched or applied: %+v", matched)
 	}
-	if matched.Semantic != "key_remaining" || matched.Evidence == nil || matched.Evidence.Semantic != "key_remaining" {
-		t.Fatalf("native quota lost its semantic: %+v", matched)
+	if matched.Evidence == nil || matched.Evidence.NativeQuotaState != "finite" || strings.Join(matched.Evidence.Fields, ",") != "code,data.object,data.unlimited_quota,data.total_available" {
+		t.Fatalf("missing finite token quota evidence: %+v", matched)
 	}
-	var applied officialbalance.Status
-	testutil.DecodeJSON(t, call("GET", balancePath+"?binding="+url.QueryEscape(binding), "", 200), &applied)
+	applied, err := svc.Status(t.Context(), binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(applied)
 	if applied.Version != 1 || !applied.Configured || !applied.DirectQuery || applied.Adapter != balance.NewAPITokenUsageV1 {
 		t.Fatalf("observed contract not registered: %+v", applied)
 	}
-	if applied.NewAPI == nil || applied.NewAPI.NativeUnit != "newapi_quota" || applied.NewAPI.Conversion != nil || applied.NewAPI.ProtocolConfirmed != true || !strings.HasPrefix(applied.NewAPI.InstanceVersion, "observed:") {
+	if applied.NewAPI == nil || applied.NewAPI.NativeUnit != "newapi_quota" || applied.NewAPI.Conversion != nil || applied.NewAPI.ProtocolConfirmed != true || applied.NewAPI.InstanceVersion != balance.NewAPITokenUsageMatchedVersion {
 		t.Fatalf("registration invented a money contract: %+v", applied.NewAPI)
 	}
 	query := func() officialbalance.Status {
 		t.Helper()
-		rr := call("POST", balancePath, `{`+balanceBinding+`,"version":1}`, 202)
-		var job struct {
-			ID string `json:"id"`
+		runNewAPIQuery(t, svc, binding, check)
+		status, err := svc.Status(t.Context(), binding)
+		if err != nil {
+			t.Fatal(err)
 		}
-		testutil.DecodeJSON(t, rr, &job)
-		for i := 0; i < 400; i++ {
-			state := call("GET", balancePath+"?job="+job.ID, "", 200)
-			if strings.Contains(state.Body.String(), `"state":"complete"`) || strings.Contains(state.Body.String(), `"state":"discarded"`) {
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		var status officialbalance.Status
-		testutil.DecodeJSON(t, call("GET", balancePath+"?binding="+url.QueryEscape(binding), "", 200), &status)
+		check(status)
 		return status
 	}
 	finite := query()

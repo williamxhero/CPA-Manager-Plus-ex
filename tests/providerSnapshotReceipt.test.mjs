@@ -36,6 +36,9 @@ const compatibleCoreSource = path.join(temporary, 'core');
 mkdirSync(path.join(compatibleCoreSource, 'sdk/pluginapi'), { recursive: true });
 writeFileSync(path.join(compatibleCoreSource, 'go.mod'), 'module github.com/router-for-me/CLIProxyAPI/v8\n');
 const logger = { log() {} };
+// Each case launches the real Python verifier and Git repeatedly. Windows
+// process startup can dominate the runtime when the full suite is active.
+const receiptFixtureTimeout = process.platform === 'win32' ? 300_000 : 30_000;
 
 function consumer() {
   const root = mkdtempSync(path.join(temporary, 'manager-'));
@@ -75,7 +78,7 @@ describe('Qwen consumer receipt production gate', () => {
       expect(calls).toEqual([]);
       expect(readdirSync(fixture.snapshot, { recursive: true }).sort()).toEqual(before);
       expect(verifyQwenSnapshot(fixture).status).toBe('verified');
-    }, 30000);
+    }, receiptFixtureTimeout);
   }
 
   for (const kind of ['file-symlink', 'dangling-file-symlink', 'output-junction', 'header-symlink']) {
@@ -93,7 +96,7 @@ describe('Qwen consumer receipt production gate', () => {
       expect(calls).toEqual([]);
       expect(readdirSync(fixture.snapshot, { recursive: true }).sort()).toEqual(before);
       expect(verifyQwenSnapshot(fixture).status).toBe('verified');
-    }, 30000);
+    }, receiptFixtureTimeout);
   }
 
   it('rejects a linked workspace ancestor even when its snapshot itself verifies', () => {
@@ -106,7 +109,7 @@ describe('Qwen consumer receipt production gate', () => {
     expect(() => buildProviders({ ...linked, run: () => calls.push('go'), probe: () => { calls.push('probe'); return true; } })).toThrow(/provider_write_path_link/);
     expect(calls).toEqual([]);
     expect(verifyQwenSnapshot(fixture).status).toBe('verified');
-  }, 30000);
+  }, receiptFixtureTimeout);
 
   for (const filename of ['cpa-credential-qwen-windows-amd64.dll', 'aliyun-bss-quota.dll', 'bailian-quota.exe', 'aliyun-bss-quota.h']) {
     it(`rejects existing output file link ${filename} before Go/probe and preserves source`, () => {
@@ -125,7 +128,7 @@ describe('Qwen consumer receipt production gate', () => {
       expect(calls).toEqual([]);
       expect(readFileSync(source)).toEqual(before);
       expect(verifyQwenSnapshot(fixture).status).toBe('verified');
-    }, 30000);
+    }, receiptFixtureTimeout);
   }
 
   it('rejects an artifact output placed directly inside source without any link', () => {
@@ -138,7 +141,7 @@ describe('Qwen consumer receipt production gate', () => {
     expect(() => buildProviders({ ...fixture, run: () => calls.push('go'), probe: () => { calls.push('probe'); return true; } })).toThrow(/provider_write_path/);
     expect(calls).toEqual([]);
     expect(verifyQwenSnapshot(fixture).status).toBe('verified');
-  }, 30000);
+  }, receiptFixtureTimeout);
 
   it('accepts a fully matching receipt enrolled by the canonical verifier', () => {
     expect(verifyQwenSnapshot(consumer())).toMatchObject({ status: 'verified', commit, files: names.length });
@@ -169,7 +172,7 @@ describe('Qwen consumer receipt production gate', () => {
       }
       expect(() => buildProviders({ ...fixture, skipDll: true, run: () => calls.push('go'), probe: () => calls.push('probe') })).toThrow(diagnostic);
       expect(calls).toEqual([]);
-    }, 30000);
+    }, receiptFixtureTimeout);
   }
 
   it('rejects an unexpected canonical pin even when the copy and receipt match HEAD', () => {
@@ -229,5 +232,5 @@ describe('Qwen consumer receipt production gate', () => {
     expect(inputs.map((name) => readFileSync(path.join(fixture.snapshot, name)))).toEqual(before);
     expect(calls.filter((args) => args.at(-1) === './cmd/bailian-quota')).toHaveLength(2);
     expect(calls.filter((args) => args.at(-1) === './cmd/aliyun-bss-quota-plugin')).toHaveLength(2);
-  }, 60000);
+  }, Math.max(receiptFixtureTimeout, 60_000));
 });

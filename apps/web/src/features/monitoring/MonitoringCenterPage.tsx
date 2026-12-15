@@ -34,6 +34,7 @@ import {
 import {
   ACCOUNT_OVERVIEW_CARD_PAGE_SIZE_OPTIONS,
   ACCOUNT_OVERVIEW_TABLE_PAGE_SIZE_OPTIONS,
+  DEFAULT_ACCOUNT_SORT,
   buildEmptyMonitoringStatusData,
   buildMonitoringAccountAuthStateMap,
   buildMonitoringAccountStatusDataMap,
@@ -850,6 +851,7 @@ function MonitoringCenterView({
     ? monitoringError
     : [usageError, monitoringError].filter(Boolean).join('；');
   const hasPrices = Object.keys(modelPrices).length > 0;
+  const pricingUnavailable = Boolean(monitoringCoverage?.pricing_unavailable);
 
   useEffect(() => {
     accountQuotaStatesByRowIdRef.current = accountQuotaStatesByRowId;
@@ -1074,9 +1076,16 @@ function MonitoringCenterView({
       ),
     [accountRows, accountSourceProviderStateBySourceKey, authFilesByAuthIndex]
   );
+  const effectiveAccountSort = useMemo(
+    () =>
+      pricingUnavailable && accountSort.key === 'totalCost'
+        ? DEFAULT_ACCOUNT_SORT
+        : accountSort,
+    [accountSort, pricingUnavailable]
+  );
   const sortedAccountRows = useMemo(
-    () => sortAccountRows(accountRows, accountSort),
-    [accountRows, accountSort]
+    () => sortAccountRows(accountRows, effectiveAccountSort, { pricingUnavailable }),
+    [accountRows, effectiveAccountSort, pricingUnavailable]
   );
   const groupedRealtimeRows = useMemo(
     () => buildRealtimeMonitorRows(scopedStatsRows),
@@ -1242,7 +1251,10 @@ function MonitoringCenterView({
           ? t('common.error')
           : t('common.disconnected_status');
 
-  const accountOverviewColumns = useMemo(() => buildAccountOverviewColumns(t), [t]);
+  const accountOverviewColumns = useMemo(
+    () => buildAccountOverviewColumns(t, pricingUnavailable),
+    [pricingUnavailable, t]
+  );
 
   const apiKeyOverviewColumns = useMemo(() => buildApiKeyOverviewColumns(t), [t]);
 
@@ -1263,10 +1275,11 @@ function MonitoringCenterView({
         accountCount,
         failedGroupCount,
         hasPrices,
+        pricingUnavailable,
         locale: i18n.language,
         t,
       }),
-    [accountCount, failedGroupCount, hasPrices, i18n.language, scopedSummary, t]
+    [accountCount, failedGroupCount, hasPrices, i18n.language, pricingUnavailable, scopedSummary, t]
   );
 
   const secondarySummaryCards = useMemo(
@@ -1824,6 +1837,7 @@ function MonitoringCenterView({
 
   const handleAccountSortKeyChange = useCallback(
     (key: AccountSortKey) => {
+      if (pricingUnavailable && key === 'totalCost') return;
       resetCurrentAccountPage();
       setAccountSort((previous) =>
         previous.key === key
@@ -1834,11 +1848,12 @@ function MonitoringCenterView({
             }
       );
     },
-    [resetCurrentAccountPage]
+    [pricingUnavailable, resetCurrentAccountPage]
   );
 
   const handleAccountSort = useCallback(
     (key: AccountSortKey) => {
+      if (pricingUnavailable && key === 'totalCost') return;
       resetCurrentAccountPage();
       setAccountSort((previous) =>
         previous.key === key
@@ -1852,7 +1867,7 @@ function MonitoringCenterView({
             }
       );
     },
-    [resetCurrentAccountPage]
+    [pricingUnavailable, resetCurrentAccountPage]
   );
 
   const dataPanelActions = useMemo(() => {
@@ -1862,7 +1877,7 @@ function MonitoringCenterView({
           mode={accountOverviewMode}
           accountDisplayMode={accountDisplayMode}
           searchInput={searchInput}
-          accountSort={accountSort}
+          accountSort={effectiveAccountSort}
           accountSortOptions={accountSortOptions}
           overallLoading={overallLoading}
           t={t}
@@ -1893,7 +1908,7 @@ function MonitoringCenterView({
   }, [
     accountOverviewMode,
     accountDisplayMode,
-    accountSort,
+    effectiveAccountSort,
     accountSortOptions,
     activeDataTab,
     apiKeyRows.length,
@@ -2317,7 +2332,7 @@ function MonitoringCenterView({
                 columns={accountOverviewColumns}
                 rows={sortedAccountRows}
                 pagination={accountPagination}
-                accountSort={accountSort}
+                accountSort={effectiveAccountSort}
                 accountSortOptions={accountSortOptions}
                 expandedAccounts={expandedAccounts}
                 focusedAccountId={focusedAccountId}
@@ -2329,6 +2344,7 @@ function MonitoringCenterView({
                 accountPageSizeOptions={accountPageSizeOptions}
                 accountOverviewScopeText={accountOverviewScopeText}
                 hasPrices={hasPrices}
+                pricingUnavailable={pricingUnavailable}
                 overallLoading={overallLoading}
                 locale={i18n.language}
                 emptyState={renderMonitoringEmptyState()}
@@ -2357,6 +2373,7 @@ function MonitoringCenterView({
                 pagination={apiKeyPagination}
                 expandedApiKeys={expandedApiKeys}
                 hasPrices={hasPrices}
+                pricingUnavailable={pricingUnavailable}
                 locale={i18n.language}
                 pageSize={apiKeyPageSize}
                 pageSizeOptions={ACCOUNT_OVERVIEW_TABLE_PAGE_SIZE_OPTIONS}
@@ -2384,6 +2401,7 @@ function MonitoringCenterView({
               eventsLoadedCount={eventsLoadedCount}
               overallLoading={overallLoading}
               hasPrices={hasPrices}
+              pricingUnavailable={pricingUnavailable}
               accountDisplayMode={accountDisplayMode}
               locale={i18n.language}
               emptyState={renderMonitoringEmptyState()}

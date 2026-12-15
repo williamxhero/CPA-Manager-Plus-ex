@@ -78,6 +78,11 @@ func ProbeSource(ctx context.Context, adapter, endpoint, credential string, netw
 			out.Fields = []string{field}
 		}
 	case NewAPITokenUsageV1:
+		// Discovery requires the observed JSON number contract. A configured
+		// adapter can also read decimal strings from known compatible relays.
+		if _, ok := parseNewAPITokenUsageContract(body); !ok {
+			break
+		}
 		// Evidence stays enum-only; a quota value is never serialized, and the
 		// probe never echoes the key it read with.
 		if quota, _ := parseNewAPITokenUsage(body); quota != nil && quota.State != "unknown" && (quota.Remaining == nil || *quota.Remaining != credential) {

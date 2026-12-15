@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -24,6 +23,46 @@ import (
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/store"
 	"github.com/seakee/cpa-manager-plus/apps/manager-server/internal/testutil"
 )
+
+// The paid-access HTTP endpoints are retired. Exercise the retained contract
+// against isolated services and verify that even a valid binding cannot use
+// the retired route.
+func newAPITestBinding(t *testing.T, h http.Handler) officialbalance.Binding {
+	t.Helper()
+	const raw = `{"scope":{` + testScopeJSON + `},"targets":[{` + testTargetJSON + `}]}`
+	rr := testutil.Request(t, h, http.MethodPost, balancePath+"/match", `{"binding":`+raw+`,"apply":true}`, testutil.AdminKey)
+	testutil.RequireStatus(t, rr, http.StatusNotFound)
+	var binding officialbalance.Binding
+	if err := json.Unmarshal([]byte(raw), &binding); err != nil {
+		t.Fatal(err)
+	}
+	return binding
+}
+
+func runNewAPIQuery(t *testing.T, svc *officialbalance.Service, binding officialbalance.Binding, check func(any)) officialbalance.Job {
+	t.Helper()
+	job, err := svc.Start(t.Context(), officialbalance.Query{Binding: binding, Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(job)
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		current, err := svc.Job(t.Context(), job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(current)
+		if current.State == "complete" {
+			return current
+		}
+		if current.State != "running" {
+			t.Fatalf("query ended in %q", current.State)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("query did not finish")
+	return officialbalance.Job{}
+}
 
 // The read-only token-usage shape is a sanitized fixture: an unlimited key that
 // still carries numeric placeholder values. No live relay or credential runs here.
@@ -101,33 +140,36 @@ func TestOfficialBalanceMatchNewAPITokenUsageLifecycle(t *testing.T) {
 	s := New(cfg, db, collector.NewManager(cfg, db))
 	s.AppContext().OfficialBalanceService.Querier = balance.NewWithNetwork(network)
 	s.AppContext().BalanceMatcher = balancematch.New(s.AppContext().OfficialBalanceService, balancematch.Options{HostInterval: time.Millisecond, Network: network})
-	h := s.Handler()
-	binding := "{" + balanceBinding + "}"
-	call := func(method, target, body string, code int) *httptest.ResponseRecorder {
+	binding := newAPITestBinding(t, s.Handler())
+	svc := s.AppContext().OfficialBalanceService
+	check := func(value any) {
 		t.Helper()
-		rr := testutil.Request(t, h, method, target, body, testutil.AdminKey)
-		testutil.RequireStatus(t, rr, code)
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, secret := range []string{probeKey, managementKey, testutil.AdminKey} {
-			if strings.Contains(rr.Body.String(), secret) || strings.Contains(logs.String(), secret) {
+			if strings.Contains(string(raw), secret) || strings.Contains(logs.String(), secret) {
 				t.Fatal("credential appeared in response or logs")
 			}
 		}
-		return rr
 	}
 	match := func(apply bool) balancematch.Result {
 		t.Helper()
-		body := `{"binding":` + binding
-		if apply {
-			body += `,"apply":true`
+		result, err := s.AppContext().BalanceMatcher.Match(t.Context(), balancematch.Request{Binding: binding, Apply: apply})
+		if err != nil {
+			t.Fatal(err)
 		}
-		var result balancematch.Result
-		testutil.DecodeJSON(t, call("POST", balancePath+"/match", body+"}", 200), &result)
+		check(result)
 		return result
 	}
 	read := func() officialbalance.Status {
 		t.Helper()
-		var status officialbalance.Status
-		testutil.DecodeJSON(t, call("GET", balancePath+"?binding="+url.QueryEscape(binding), "", 200), &status)
+		status, err := svc.Status(t.Context(), binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(status)
 		return status
 	}
 	assertNoAmounts := func(raw string) {
@@ -179,56 +221,55 @@ func TestOfficialBalanceMatchNewAPITokenUsageLifecycle(t *testing.T) {
 	}
 
 	// A manual read-only query keeps native quota: unlimited is not a number.
-	rr := call("POST", balancePath, strings.TrimSuffix(binding, "}")+`,"version":1}`, 202)
-	var job struct{ ID string }
-	testutil.DecodeJSON(t, rr, &job)
-	var terminal string
-	for i := 0; i < 250; i++ {
-		terminal = call("GET", balancePath+"?job="+job.ID, "", 200).Body.String()
-		if !strings.Contains(terminal, `"state":"running"`) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	job := runNewAPIQuery(t, svc, binding, check)
+	raw, err := json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
 	}
+	terminal := string(raw)
 	if !strings.Contains(terminal, `"nativeQuota":{"unit":"newapi_quota","state":"unlimited","unlimited":true}`) || !strings.Contains(terminal, `"queryStatus":"success"`) || strings.Contains(terminal, `"remaining"`) {
 		t.Fatalf("unlimited native quota missing or numeric: %s", terminal)
 	}
 	assertNoAmounts(terminal)
-	// A restarted handler reads the persisted observation, not a cache.
-	restarted := New(cfg, db, collector.NewManager(cfg, db)).Handler()
-	req := httptest.NewRequest("GET", balancePath, nil)
-	q := req.URL.Query()
-	q.Set("binding", binding)
-	req.URL.RawQuery = q.Encode()
-	req.Header.Set("Authorization", "Bearer "+testutil.AdminKey)
-	rec := httptest.NewRecorder()
-	restarted.ServeHTTP(rec, req)
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"nativeQuota":{"unit":"newapi_quota","state":"unlimited","unlimited":true}`) || !strings.Contains(rec.Body.String(), `"lastSuccess"`) {
-		t.Fatalf("readback lost the unlimited observation: %d %s", rec.Code, rec.Body.String())
+	// A restarted service reads the persisted observation, not a cache.
+	restarted := New(cfg, db, collector.NewManager(cfg, db)).AppContext().OfficialBalanceService
+	persisted, err := restarted.Status(t.Context(), binding)
+	if err != nil {
+		t.Fatal(err)
 	}
-	assertNoAmounts(rec.Body.String())
+	check(persisted)
+	raw, err = json.Marshal(persisted)
+	if err != nil || persisted.LastSuccess == nil || !strings.Contains(string(raw), `"nativeQuota":{"unit":"newapi_quota","state":"unlimited","unlimited":true}`) {
+		t.Fatalf("readback lost the unlimited observation: %s, %v", raw, err)
+	}
+	assertNoAmounts(string(raw))
 
 	// A current lookup at a different origin must never send the key to the
 	// stored old endpoint, even if a mock Core missed the version change.
 	moved.Store(true)
 	before := calls.Load()
-	rr = call("POST", balancePath, strings.TrimSuffix(binding, "}")+`,"version":1}`, 202)
-	testutil.DecodeJSON(t, rr, &job)
-	terminal = ""
-	for i := 0; i < 250; i++ {
-		terminal = call("GET", balancePath+"?job="+job.ID, "", 200).Body.String()
-		if !strings.Contains(terminal, `"state":"running"`) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	job = runNewAPIQuery(t, svc, binding, check)
+	raw, err = json.Marshal(job)
+	if err != nil {
+		t.Fatal(err)
 	}
+	terminal = string(raw)
 	if !strings.Contains(terminal, "CREDENTIAL_RESOLVE_FAILED") || calls.Load() != before {
 		t.Fatal("origin drift did not fail closed before upstream acquisition")
 	}
 	moved.Store(false)
 
 	// An explicit manual contract takes precedence over later automatic writes.
-	call("PUT", balancePath, strings.TrimSuffix(binding, "}")+`,"version":1,"adapter":"`+balance.NewAPITokenUsageV1+`","endpoint":"`+origin+balance.NewAPITokenUsagePath+`","newAPI":{"protocolConfirmed":true,"instanceVersion":"operator-confirmed-synthetic-v1","auth":"inference-key-readonly-v1","nativeUnit":"newapi_quota"},"secret":"`+probeKey+`"}`, 200)
+	manualContract := balance.MatchedTokenUsageContract()
+	manualContract.InstanceVersion = "operator-confirmed-synthetic-v1"
+	updated, err := svc.Configure(t.Context(), officialbalance.Update{
+		Config: officialbalance.Config{Binding: binding, Version: 1, Adapter: balance.NewAPITokenUsageV1, Endpoint: origin + balance.NewAPITokenUsagePath, NewAPI: manualContract},
+		Secret: probeKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(updated)
 	if out := match(true); out.Status != "matched" || out.Applied || out.ApplyReason != "manual_configuration" || calls.Load() <= before {
 		t.Fatalf("manual precedence: %+v", out)
 	}

@@ -14,6 +14,7 @@ import (
 	dashboardcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/dashboard"
 	fullrefreshcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/fullrefresh"
 	healthcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/health"
+	listpagesizescontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/listpagesizes"
 	managerconfigcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/managerconfig"
 	modelpricecontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/modelprice"
 	monitoringcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/monitoring"
@@ -21,11 +22,10 @@ import (
 	providerautostatecontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/providerautostate"
 	providerkeyaliascontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/providerkeyalias"
 	proxycontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/proxy"
-	qwenconsolelogincontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/qwenconsolelogin"
 	quotacooldowncontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/quotacooldown"
 	quotasnapshotcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/quotasnapshot"
+	qwenconsolelogincontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/qwenconsolelogin"
 	resourcecapabilitycontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/resourcecapability"
-	listpagesizescontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/listpagesizes"
 	runtimecontrolscontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/runtimecontrols"
 	setupcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/setup"
 	systemcontroller "github.com/seakee/cpa-manager-plus/apps/manager-server/internal/http/controller/system"
@@ -92,7 +92,7 @@ func New(appCtx *app.Context) http.Handler {
 	pluginConfig := middleware.WithCORS(appCtx.Config, proxyHandler.V8PluginConfig)
 	// Check this write-capable route before ServeMux can redirect a rejected
 	// path to a canonical one (or echo its query in the Location header).
-	return middleware.Recovery(middleware.RequestLogger(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return middleware.NoIndex(middleware.Recovery(middleware.RequestLogger(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if proxysvc.IsV8PluginConfigCandidate(r.URL.Path) {
 			if !proxysvc.IsCPAV8PluginConfigPath(r.URL) {
 				http.NotFound(w, r)
@@ -102,7 +102,7 @@ func New(appCtx *app.Context) http.Handler {
 			return
 		}
 		mux.ServeHTTP(w, r)
-	})))
+	}))))
 }
 
 func rootHandler(

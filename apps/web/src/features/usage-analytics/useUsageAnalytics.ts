@@ -543,9 +543,16 @@ export function useUsageAnalytics(workspace = false, connectionGeneration = 0) {
       heatmapDateAnalytics.dataStale ||
       (!heatmapDateAnalytics.data && !heatmapDateAnalytics.error))
   );
+  const pricingUnavailable = Boolean(adapted.coverage?.pricing_unavailable);
+  const comparisonPricingUnavailable = Boolean(adapted.coverage?.comparison_pricing_unavailable);
+  const heatmapDateCoverage = selectedHeatmapDate ? (heatmapDateData?.coverage ?? null) : null;
+  const heatmapDetailPricingUnavailable = selectedHeatmapDate
+    ? Boolean(heatmapDateCoverage?.pricing_unavailable)
+    : pricingUnavailable;
   const summaryDelta = useMemo(
-    () => buildUsageSummaryDelta(adapted.summary, adapted.summaryComparison),
-    [adapted.summary, adapted.summaryComparison]
+    () =>
+      buildUsageSummaryDelta(adapted.summary, adapted.summaryComparison, pricingUnavailable),
+    [adapted.summary, adapted.summaryComparison, pricingUnavailable]
   );
 
   const selectedBucket = useMemo(
@@ -752,15 +759,19 @@ export function useUsageAnalytics(workspace = false, connectionGeneration = 0) {
       buildUsageMatrix({
         apiKeyRows: adapted.apiKeyRows,
         credentialRows: adapted.credentialRows,
+        providerRows: adapted.providerRows,
         dimension: matrixDimension,
         metric: matrixMetric,
       }),
-    [adapted.apiKeyRows, adapted.credentialRows, matrixDimension, matrixMetric]
+    [adapted.apiKeyRows, adapted.credentialRows, adapted.providerRows, matrixDimension, matrixMetric]
   );
-  const keyAnomalies = useMemo(() => buildKeyAnomalies(adapted.apiKeyRows), [adapted.apiKeyRows]);
+  const keyAnomalies = useMemo(
+    () => buildKeyAnomalies(adapted.apiKeyRows, { pricingUnavailable }),
+    [adapted.apiKeyRows, pricingUnavailable]
+  );
   const credentialAnomalies = useMemo(
-    () => buildKeyAnomalies(adapted.credentialRows),
-    [adapted.credentialRows]
+    () => buildKeyAnomalies(adapted.credentialRows, { pricingUnavailable }),
+    [adapted.credentialRows, pricingUnavailable]
   );
   const credentialQuotaRows = useMemo(
     () => buildCredentialQuotaRows(adapted.credentialRows, nowMs),
@@ -904,6 +915,8 @@ export function useUsageAnalytics(workspace = false, connectionGeneration = 0) {
     lastRefreshedAt: analytics.lastRefreshedAt,
     refresh,
     coverage: adapted.coverage,
+    pricingUnavailable,
+    comparisonPricingUnavailable,
     summary: adapted.summary,
     summaryDelta,
     timeline: adapted.timeline,
@@ -923,6 +936,8 @@ export function useUsageAnalytics(workspace = false, connectionGeneration = 0) {
     heatmapDateLoading: heatmapDateRefreshing,
     heatmapDateLoaded: Boolean(heatmapDateData),
     heatmapDateError: selectedHeatmapDate ? heatmapDateAnalytics.error : '',
+    heatmapDateCoverage,
+    heatmapDetailPricingUnavailable,
     selectedHeatmapCell,
     selectHeatmapCell,
     heatmapDetail,

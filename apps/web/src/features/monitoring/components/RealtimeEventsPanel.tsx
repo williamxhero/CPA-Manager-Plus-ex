@@ -26,7 +26,7 @@ import { useNotificationStore } from '@/stores';
 import { copyToClipboard } from '@/utils/clipboard';
 import { maskSensitiveText, truncateText } from '@/utils/format';
 import { getPlanLabel, getPlanPresentation, type PlanDisplayMode } from '@/utils/plans';
-import { formatCompactNumber, formatUsd } from '@/utils/usage';
+import { formatCompactNumber, formatUsd, UNAVAILABLE_COST_DISPLAY } from '@/utils/usage';
 import styles from '../MonitoringCenterPage.module.scss';
 
 type RealtimeLogRow = MonitoringEventRow & {
@@ -58,6 +58,7 @@ type RealtimeEventsPanelProps = {
   eventsLoadedCount: number;
   overallLoading: boolean;
   hasPrices: boolean;
+  pricingUnavailable?: boolean;
   accountDisplayMode: AccountDisplayMode;
   locale: string;
   emptyState: ReactNode;
@@ -110,6 +111,30 @@ const formatOptionalText = (value: string | null | undefined) => {
 const formatReadableText = (value: string | null | undefined) => {
   const trimmed = String(value || '').trim();
   return trimmed && trimmed !== '-' ? trimmed : '';
+};
+
+const RESPONSE_MODEL_EFFORT_SUFFIXES = new Set([
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+]);
+
+const isEquivalentEffortResponseModel = (
+  resolvedModel: string,
+  responseModel: string,
+  reasoningEffort: string | null | undefined,
+  executorType: string | null | undefined
+) => {
+  if (resolvedModel === responseModel) return true;
+  const executor = String(executorType || '').trim().toLowerCase();
+  if (executor !== 'antigravityexecutor') return false;
+  const effort = String(reasoningEffort || '').trim().toLowerCase();
+  if (!RESPONSE_MODEL_EFFORT_SUFFIXES.has(effort)) return false;
+  return resolvedModel === `${responseModel}-${effort}`;
 };
 
 const shortLabel = (
@@ -1025,6 +1050,7 @@ export function RealtimeEventsPanel({
   eventsLoadedCount,
   overallLoading,
   hasPrices,
+  pricingUnavailable = false,
   accountDisplayMode,
   locale,
   emptyState,
@@ -1156,8 +1182,18 @@ export function RealtimeEventsPanel({
               const resolvedModel = row.resolvedModel?.trim() || '';
               const responseModel = row.responseModel?.trim() || '';
               const showResolvedModel = Boolean(resolvedModel && resolvedModel !== requestedModel);
+              const responseMatchesResolvedModel = Boolean(
+                responseModel &&
+                  resolvedModel &&
+                  isEquivalentEffortResponseModel(
+                    resolvedModel,
+                    responseModel,
+                    row.reasoningEffort,
+                    row.executorType
+                  )
+              );
               const hasResponseModelMismatch = Boolean(
-                responseModel && resolvedModel && responseModel !== resolvedModel
+                responseModel && resolvedModel && !responseMatchesResolvedModel
               );
               const showResponseModelInTooltip = Boolean(
                 responseModel && (!resolvedModel || responseModel !== resolvedModel)
@@ -1364,8 +1400,17 @@ export function RealtimeEventsPanel({
                       tooltipId={`${tooltipIdPrefix}-token-usage-tooltip-${row.id}`}
                     />
                   </td>
-                  <td className={`${styles.realtimeFitColumn} ${styles.realtimeCostColumn}`}>
-                    {hasPrices ? formatUsd(row.totalCost, 3) : '--'}
+                  <td
+                    className={`${styles.realtimeFitColumn} ${styles.realtimeCostColumn}`}
+                    title={
+                      pricingUnavailable ? t('usage_analytics.pricing_unavailable_short') : undefined
+                    }
+                  >
+                    {pricingUnavailable
+                      ? UNAVAILABLE_COST_DISPLAY
+                      : hasPrices
+                        ? formatUsd(row.totalCost, 3)
+                        : '--'}
                   </td>
                   <td className={styles.realtimeClientColumn}>
                     {sourceDisplay.requestMetadataTitle ? (

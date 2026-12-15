@@ -18,11 +18,19 @@ import (
 // The four relay hosts are enrolled under different base URLs, so the matcher
 // must identify them from a live read-only GET, never from the hostname.
 func TestRelayHostIsNotFingerprinted(t *testing.T) {
-	for _, host := range []string{"api-top.com", "api.layso.ai", "kele520.com", "api.liangrekui.com"} {
+	for _, host := range []string{"api-top.com", "kele520.com", "api.layso.ai", "api.liangrekui.com"} {
 		m := balancematch.New(nil, balancematch.Options{Network: balance.NetworkOptions{
 			LookupIP: func(context.Context, string) ([]net.IPAddr, error) { t.Fatal("no lookup expected"); return nil, nil },
 		}})
 		out := m.Detect(context.Background(), "https://"+host+"/v1", "")
+		// The two enrolled hosts have a separate browser fallback, never a
+		// token match. TestTokenFirstHostsKeepEnrollmentFallback covers its URL.
+		if host == "api.layso.ai" || host == "api.liangrekui.com" {
+			if out.Status != "needs_web_enrollment" || out.Adapter == balance.NewAPITokenUsageV1 || out.EnrollmentEntry == "" {
+				t.Fatalf("%s did not require enrollment: %+v", host, out)
+			}
+			continue
+		}
 		if out.Status != "unmatched" || out.Reason != "credential_unavailable" || out.Adapter != "" {
 			t.Fatalf("%s matched without a contract probe: %+v", host, out)
 		}
@@ -55,10 +63,10 @@ func TestNewAPITokenUsageContractMatches(t *testing.T) {
 	if out.Status != "matched" || out.Adapter != balance.NewAPITokenUsageV1 || out.Endpoint != base+balance.NewAPITokenUsagePath {
 		t.Fatalf("relay contract not matched: %+v", out)
 	}
-	if out.Semantic != "key_remaining" || out.Confidence != 100 || out.Evidence == nil || out.Evidence.Semantic != "key_remaining" {
-		t.Fatalf("native quota must carry its own semantic: %+v", out)
+	if out.Confidence != 100 || out.Evidence == nil || out.Evidence.NativeQuotaState != "unlimited" {
+		t.Fatalf("native quota must preserve the unlimited state: %+v", out)
 	}
-	if fields := strings.Join(out.Evidence.Fields, ","); !strings.Contains(fields, "data.object") || !strings.Contains(fields, "data.total_available") {
+	if fields := strings.Join(out.Evidence.Fields, ","); fields != "code,data.object,data.unlimited_quota" {
 		t.Fatalf("missing evidence fields: %q", fields)
 	}
 	if got := strings.Join(probes, ","); got != "/user/balance,/payment/checklist,/v1/usage,/api/usage/token/" {
