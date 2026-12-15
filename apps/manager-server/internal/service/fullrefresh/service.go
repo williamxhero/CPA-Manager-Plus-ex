@@ -32,12 +32,15 @@ type Service struct {
 	closed           bool
 	activeRound      string
 	rounds           map[string]*Progress
-	purposes         map[string]Purpose
 	observers        []Observer
 	clock            Clock
 	recoveryNeeded   bool
 	schedulerAnchor  time.Time
 	schedulerRunning bool
+
+	// Query start fences must run while a sweep is holding mu for Core I/O.
+	startedMu        sync.Mutex
+	purposes         map[string]Purpose
 	startedObservers []StartedObserver
 
 	scheduleCycleObservers []func(context.Context) error

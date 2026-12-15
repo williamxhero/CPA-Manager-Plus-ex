@@ -1,5 +1,5 @@
 import type { ResourceScope, ResourceTarget } from './usageService';
-import type { CredentialQuotaObservation } from './credentialQuota';
+import { hasCredentialQuotaSourceDiagnostic, type CredentialQuotaObservation } from './credentialQuota';
 
 // Native quota evidence survives paid-ACCESS retirement. Paid amount/currency
 // fields are deliberately absent: the panel only shows native units.
@@ -151,10 +151,12 @@ export async function refreshCredentialSource(
   });
   const source = matches.length === 1 ? matches[0] : undefined;
   if (!source?.queryCapable) {
-    const reason = source?.reason === 'account_authority_unverified'
-      ? source.reason
-      : 'current_credential_source_unavailable';
-    throw new Error(reason);
+    const reason = source?.reason;
+    throw new Error(
+      hasCredentialQuotaSourceDiagnostic(reason)
+        ? reason
+        : 'current_credential_source_unavailable'
+    );
   }
   const job = await fullRefreshRequest<RefreshProgress>(
     base,

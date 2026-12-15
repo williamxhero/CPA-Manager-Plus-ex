@@ -19,6 +19,8 @@ Double-click `deploy-cpamp.cmd` for default parameters (it pauses to keep the re
 
 For Qwen quota renewal, run `.\ops\windows\install-qwen-console-login-tasks.ps1` from the Windows account that owns the existing `QwenQuotaRefresh` task. The on-demand tasks open official CLI authorization in that account's desktop session and start the normal cache refresh after authorization succeeds. The Manager service has permission to run the tasks.
 
+For QwenCloud Token Plan quota, run `.\ops\windows\install-qwencloud-login-task.ps1` from the Windows account that will authorize QwenCloud. The installer requires Node.js 20 or newer and installs the official `@qianwenai/qianwen-cli` under the workspace's `.runtime\qianwen-cli`. The Manager service can start the `CPA-QwenCloudLogin` task while this Windows user is signed in. The task opens browser authorization if the CLI requires sign-in and writes account-level quota readings to `runtime\CPA-Manager-Plus\data\qwencloud-account.json`. The official CLI manages its own credentials. The cache contains status, observation time, and quota windows without API keys, account identifiers, or per-credential quota.
+
 A rehearsal-only example, using an **operator-created isolated installation**, not a live service:
 
 ```powershell

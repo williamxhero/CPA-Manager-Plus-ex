@@ -23,7 +23,7 @@ const (
 	launchCooldown = 45 * time.Second
 )
 
-// Handler requests official Bailian console login in the interactive Windows session.
+// Handler requests official QwenCloud or Bailian console login in the interactive Windows session.
 type Handler struct {
 	App *app.Context
 
@@ -52,6 +52,10 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 	if !middleware.AuthorizePanel(w, r, h.App.AdminAuthService) {
 		return
 	}
+	if r.Method == http.MethodGet && r.URL.Query().Get("consoleSite") == "qwencloud" {
+		h.cloudStatus(w)
+		return
+	}
 	if r.Method != http.MethodPost {
 		response.MethodNotAllowed(w)
 		return
@@ -69,6 +73,8 @@ func (h *Handler) Handle(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		switch strings.ToLower(strings.TrimSpace(body.ConsoleSite)) {
 		case "", "domestic":
+		case "qwencloud":
+			site = "qwencloud"
 		case "international":
 			site = "international"
 		default:
@@ -112,6 +118,8 @@ func (h *Handler) clock() time.Time {
 func startConsoleLogin(ctx context.Context, site string) error {
 	var task string
 	switch site {
+	case "qwencloud":
+		task = `\CPA-QwenCloudLogin`
 	case "domestic":
 		task = `\CPA-QwenConsoleLogin-Domestic`
 	case "international":

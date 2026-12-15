@@ -55,6 +55,11 @@ export interface CredentialQuotaJob {
   deadlineMs: number;
 }
 
+export const hasCredentialQuotaSourceDiagnostic = (
+  reason: string | undefined
+): reason is 'account_authority_unverified' | 'qwencloud_quota_unsupported' =>
+  reason === 'account_authority_unverified' || reason === 'qwencloud_quota_unsupported';
+
 // A 409 only says "the request conflicts with the current source state". The
 // machine reason distinguishes a changed binding from a credential that simply
 // has no bound source, so the operator is not told to refresh a page that will
@@ -110,16 +115,21 @@ export interface QwenConsoleLoginResult {
   consoleSite: string;
 }
 
-// Interactive Coding Plan console login only. Scheduled refresh stays silent.
+export const requiresQwenConsoleLogin = (protocol: string | undefined, errorCode: string): boolean =>
+  (protocol === 'qwen-coding-plan-cli' || protocol === 'qwen-token-plan-cli') &&
+  errorCode === 'not_logged_in';
+
+// Interactive QwenCloud or Bailian console authorization for the selected quota profile.
 export async function startQwenConsoleLogin(
   base: string,
   managementKey: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  site?: 'qwencloud'
 ): Promise<QwenConsoleLoginResult> {
   const response = await fetch(`${base.replace(/\/$/, '')}/usage-service/qwen-console-login`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${managementKey}`, 'Content-Type': 'application/json' },
-    body: '{}',
+    body: JSON.stringify({ consoleSite: site }),
     signal,
     cache: 'no-store',
     redirect: 'error',

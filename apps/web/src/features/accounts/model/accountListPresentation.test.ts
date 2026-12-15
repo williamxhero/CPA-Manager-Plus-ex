@@ -342,6 +342,62 @@ describe('accountListPresentation', () => {
     expect(headerItem.recommendation.reasonKey).toBe('accounts.recommend_reason_credential_auth');
   });
 
+  it('distinguishes missing Qwen inference evidence from console authorization', () => {
+    const item = buildAccountListItem(makeRow({ provider: 'qwen', quota: {
+      status: 'unknown', remainingPercent: null, usedPercent: null,
+    }}));
+    expect(item.health).toMatchObject({status: 'raw', labelKey: 'accounts.health_qwen_pending'});
+  });
+
+  it('labels a Qwen request 401 as inference authentication failure', () => {
+    const item = buildAccountListItem(makeRow({ provider: 'qwen' }), {
+      requestEvidence: {
+        latestRequest: { timestamp_ms: 2_000, failed: true, fail_status_code: 401 },
+      },
+    });
+
+    expect(item.health).toMatchObject({
+      status: 'reauth',
+      labelKey: 'accounts.health_qwen_inference_auth_failure',
+      tooltipKey: 'accounts.health_tip_qwen_inference_auth_failure',
+      basisLabelKey: 'accounts.latest_request_time_title',
+      observedAtMs: 2_000,
+    });
+  });
+
+  it('labels authentication failures observed in Qwen inference response headers', () => {
+    const item = buildAccountListItem(makeRow({
+      provider: 'qwen',
+      quota: {
+        observedAtMs: 3_000,
+        observedErrorKind: 'auth',
+        observedErrorCode: 'invalid_api_key',
+      },
+    }));
+
+    expect(item.health).toMatchObject({
+      status: 'reauth',
+      labelKey: 'accounts.health_qwen_inference_auth_failure',
+      tooltipKey: 'accounts.health_tip_qwen_inference_auth_failure',
+      basisLabelKey: 'accounts.quota_source_observed_header',
+      observedAtMs: 3_000,
+    });
+  });
+
+  it('keeps ambiguous Qwen authentication errors generic', () => {
+    const item = buildAccountListItem(makeRow({
+      provider: 'qwen',
+      quota: { status: 'error', errorStatus: 401, failedAtMs: 3_000 },
+    }));
+
+    expect(item.health).toMatchObject({
+      status: 'reauth',
+      labelKey: 'accounts.health_qwen_auth_problem',
+      tooltipKey: 'accounts.health_tip_qwen_auth_problem',
+      reasonKey: 'accounts.health_reason_reauth_quota_refresh',
+    });
+  });
+
   it('treats inspection authentication error kinds as reauthentication evidence', () => {
     const item = buildAccountListItem(
       makeRow({

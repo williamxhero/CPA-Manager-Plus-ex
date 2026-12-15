@@ -4274,12 +4274,16 @@ describe('AccountsPage replacement flows', () => {
 
     for (const file of mocks.files) {
       const row = findAccountCardByKey(renderer, getAuthFileSelectionKey(file));
-      expect(readText(row)).toContain('accounts.health_reauth');
+      const healthLabel = file.provider === 'qwen'
+        ? 'accounts.health_qwen_auth_problem'
+        : 'accounts.health_reauth';
+      expect(readText(row)).toContain(healthLabel);
       expect(row.findAllByProps({ 'aria-label': 'accounts.recommend_action_reauth' })).toHaveLength(0);
       await act(async () => {
         findSettingsButtonByName(renderer, file.name).props.onClick();
       });
       expect(treeText(renderer)).toContain('accounts.detail_tab_overview');
+      expect(treeText(renderer)).toContain(healthLabel);
       expect(treeText(renderer)).not.toContain('accounts.recommend_action_reauth');
     }
   });
@@ -26722,6 +26726,41 @@ describe('AccountsPage replacement flows', () => {
     }
   );
 
+  it.each(['table', 'grid'] as const)('shows QwenCloud account quota separately from inference health in %s', async (layout) => {
+    mocks.location = { pathname: '/accounts', search: `?layout=${layout}` };
+    const file: AuthFileItem = {
+      name: 'cloud.json', provider: 'qwen', type: 'qwen', auth_index: 'cloud-1',
+      supports_quota: true, quota_provider: 'qwen',
+    };
+    mocks.files = [file];
+    mocks.panelFeatureAvailability.managerServiceAvailable = true;
+    installCapabilitiesAdapter(async () => capabilitySummary());
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.includes('/credential-quota?')) return Response.json({
+        statuses: [{ auth_index: 'cloud-1', reason: 'qwencloud_quota_unsupported' }],
+      });
+      if (url.includes('/qwen-console-login?')) return Response.json({
+        status: 'success', observedAtMs: Date.now(),
+        windows: [{ edition: 'individual', name: 'Monthly', unit: 'percent', remaining: 63.69 }],
+      });
+      return Response.json({});
+    });
+    const renderer = await renderAccountsPage();
+    await flushPromises();
+    const card = findAccountCardByKey(renderer, getAuthFileSelectionKey(file));
+    const windows = card.findAll(
+      (node) => typeof node.props['data-account-quota-window'] === 'string'
+    );
+    expect(windows).toHaveLength(1);
+    const [window] = windows;
+    expect(readText(window)).toContain('accounts.detail_used');
+    expect(
+      findQuotaBarByWindow(card, window.props['data-account-quota-window']).props.style.width
+    ).toBe('63.69%');
+    expect(readText(card)).toContain('accounts.qwencloud_verified');
+    expect(readText(card)).toContain('accounts.health_qwen_pending');
+  });
+
   it('paints persisted OpenCode windows before host credential-quota settles', async () => {
     const file: AuthFileItem = {
       name: 'opencode-cached.json',
@@ -27607,9 +27646,11 @@ describe('AccountsPage replacement flows', () => {
     ['codex', 0],
     ['antigravity', 0],
     ['qwen', 0],
+    ['qwen', 8],
   ] as const)(
     'ticket93 %s row refresh uses the quota host subject at query version %s',
     async (provider, queryVersion) => {
+      const cloud = provider === 'qwen' && queryVersion === 8;
       const authIndex = '0123456789abcdef';
       mocks.files = [
         {
@@ -27698,7 +27739,8 @@ describe('AccountsPage replacement flows', () => {
                   sources: [
                     {
                       id: 'host',
-                      queryCapable: true,
+                      queryCapable: !cloud,
+                      reason: cloud ? 'qwencloud_quota_unsupported' : undefined,
                       request: source,
                       targets: [target],
                       sourceId: quota.sourceId,
@@ -27723,6 +27765,13 @@ describe('AccountsPage replacement flows', () => {
         ).props.onClick();
       });
       const posts = calls.filter(([, init]) => init?.method === 'POST');
+      if (cloud) {
+        expect(posts).toHaveLength(1);
+        expect(posts[0][0]).toBe('http://manager.local:18317/usage-service/qwen-console-login');
+        expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ consoleSite: 'qwencloud' });
+        expect(mocks.showNotification).toHaveBeenCalledWith('accounts.qwencloud_started', 'info');
+        return;
+      }
       expect(posts).toHaveLength(provider === 'qwen' ? 2 : 1);
       expect(posts[0][0]).toBe('http://manager.local:18317/usage-service/full-refresh');
       expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ purpose: 'manual', source });

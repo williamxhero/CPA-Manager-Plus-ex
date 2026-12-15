@@ -6,7 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,5 +73,35 @@ func TestQwenConsoleLoginRequiresAdminAndStartsOnce(t *testing.T) {
 	}
 	if !got.Started || !got.AlreadyOpen || starts != 2 {
 		t.Fatalf("cooldown response = %#v starts=%d", got, starts)
+	}
+}
+
+func TestCloudLoginAndAccountStatus(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows tasks only")
+	}
+	cfg := testutil.NewConfig(t)
+	st := testutil.NewStore(t, cfg)
+	handler := &Handler{App: &app.Context{Config: cfg, Store: st, AdminAuthService: adminauthsvc.New(cfg, st)}, start: func(_ context.Context, site string) error {
+		if site != "qwencloud" {
+			t.Fatalf("unexpected site %s", site)
+		}
+		return nil
+	}}
+	call := func() string {
+		return testutil.Request(t, http.HandlerFunc(handler.Handle), http.MethodGet, routePath+"?consoleSite=qwencloud", "", testutil.AdminKey).Body.String()
+	}
+	if !strings.Contains(call(), "idle") {
+		t.Fatal("expected idle")
+	}
+	r := testutil.Request(t, http.HandlerFunc(handler.Handle), http.MethodPost, routePath, `{"consoleSite":"qwencloud"}`, testutil.AdminKey)
+	if r.Code != 200 || !strings.Contains(call(), "pending") {
+		t.Fatal("expected pending")
+	}
+	if err := os.WriteFile(filepath.Join(cfg.DataDir, "qwencloud-account.json"), []byte(`{"schemaVersion":1,"source":"qianwen_cli","scope":"account","status":"success","observedAtMs":4200000000000,"windows":[{"name":"monthly","remaining":317}],"private":"omit"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if body := call(); !strings.Contains(body, "317") || strings.Contains(body, "omit") {
+		t.Fatal(body)
 	}
 }

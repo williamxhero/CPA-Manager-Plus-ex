@@ -44,7 +44,7 @@ func (s *Service) StartCredential(ctx context.Context, q cq.Query) (cq.Job, erro
 				_ = s.save(ctx, p)
 				return job, nil
 			}
-			job, err := s.Credential.Start(ctx, q)
+			job, err := s.Credential.StartWithOptions(ctx, q, cq.StartOptions{Admitted: s.registerPurpose(p.Purpose)})
 			if err == nil {
 				item.JobID = job.ID
 				item.Joined = true
@@ -52,7 +52,6 @@ func (s *Service) StartCredential(ctx context.Context, q cq.Query) (cq.Job, erro
 				s.markAdmitted(ctx, p, item)
 				item.Outcome = "running"
 				item.Request.Credential.Version = job.Query.Version
-				s.purposes[job.ID] = p.Purpose
 				_ = s.save(ctx, p)
 			}
 			return job, err
@@ -90,9 +89,6 @@ func (s *Service) recordManual(ctx context.Context, id string, scope rc.Scope, s
 		return err
 	}
 	s.rounds[p.ID] = p
-	if s.purposes[id] == "" {
-		s.purposes[id] = Manual
-	}
 	return nil
 }
 

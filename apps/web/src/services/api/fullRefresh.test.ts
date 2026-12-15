@@ -113,7 +113,10 @@ it('rejects a same-auth-index replacement before POSTing the refresh job', async
   expect(calls).toHaveLength(1);
 });
 
-it('reports a missing quota enrollment for the exact current source without POSTing a job', async () => {
+it.each([
+  ['account_authority_unverified', 'needs_configuration'],
+  ['qwencloud_quota_unsupported', 'unsupported'],
+])('reports %s for the exact current source without POSTing a job', async (reason, state) => {
   const fetch = vi.fn(async () => Response.json({
     scope: binding.scope,
     sources: [{
@@ -134,15 +137,13 @@ it('reports a missing quota enrollment for the exact current source without POST
       subjectId: binding.subjectId,
       queryVersion: binding.queryVersion,
       queryCapable: false,
-      state: 'needs_configuration',
-      reason: 'account_authority_unverified',
+      state,
+      reason,
     }],
   }));
   vi.stubGlobal('fetch', fetch);
 
-  await expect(refreshCredentialSource('http://fixture', 'test', binding)).rejects.toThrow(
-    'account_authority_unverified'
-  );
+  await expect(refreshCredentialSource('http://fixture', 'test', binding)).rejects.toThrow(reason);
   expect(fetch).toHaveBeenCalledTimes(1);
   await expect(refreshCredentialSource('http://fixture', 'test', {
     ...binding,

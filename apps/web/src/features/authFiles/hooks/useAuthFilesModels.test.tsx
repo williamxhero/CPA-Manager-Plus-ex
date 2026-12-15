@@ -196,12 +196,12 @@ describe('useAuthFilesModels', () => {
     );
   });
 
-  it('publishes a Qwen catalog with an explicit refresh post and no fallback read', async () => {
+  it.each(['qwen', 'opencode-go'])('publishes a %s catalog with an explicit refresh post and no fallback read', async (provider) => {
     const qwenFile = {
       ...file,
       id: 'runtime-qwen-1',
-      type: 'qwen',
-      provider: 'qwen',
+      type: provider,
+      provider,
       authIndex: 'auth-qwen-1',
     } as AuthFileItem;
     mocks.getModelsForAuthFile.mockResolvedValueOnce([{ id: 'qwen3-coder-plus' }]);
@@ -221,7 +221,61 @@ describe('useAuthFilesModels', () => {
 
     expect(mocks.refreshModelsForAuthFile).toHaveBeenCalledWith('runtime-qwen-1');
     expect(mocks.getModelsForAuthFile).toHaveBeenCalledTimes(1);
+    expect(mocks.getModelDefinitions).not.toHaveBeenCalled();
+    expect(latest?.modelDefinitions).toEqual([]);
     expect(latest?.modelsList).toEqual([{ id: 'qwen3.6-plus' }]);
+    expect(mocks.showNotification).toHaveBeenCalledWith(
+      'auth_files.models_refresh_success',
+      'success'
+    );
+  });
+
+  it('reports an empty Qwen refresh without claiming models are available', async () => {
+    const qwenFile = { ...file, type: 'qwen', provider: 'qwen' };
+    mocks.getModelsForAuthFile.mockResolvedValueOnce([{ id: 'qwen-cached' }]);
+    mocks.refreshModelsForAuthFile.mockResolvedValueOnce([]);
+    await mount();
+
+    await act(async () => {
+      await latest?.showModels(qwenFile);
+      await latest?.refreshModels(qwenFile);
+    });
+
+    expect(latest?.modelsList).toEqual([]);
+    expect(mocks.showNotification).toHaveBeenCalledExactlyOnceWith(
+      'auth_files.models_empty',
+      'warning'
+    );
+  });
+
+  it('marks cached Qwen models stale after discovery fails and replaces them on retry', async () => {
+    const qwenFile = { ...file, type: 'qwen', provider: 'qwen' };
+    mocks.getModelsForAuthFile.mockResolvedValueOnce([{ id: 'qwen-cached' }]);
+    mocks.refreshModelsForAuthFile
+      .mockRejectedValueOnce(
+        Object.assign(new Error('selected_model_refresh_failed'), { status: 502 })
+      )
+      .mockResolvedValueOnce([{ id: 'qwen-fresh' }]);
+    await mount();
+
+    await act(async () => {
+      await latest?.showModels(qwenFile);
+      await latest?.refreshModels(qwenFile);
+    });
+
+    expect(latest?.modelsList).toEqual([{ id: 'qwen-cached' }]);
+    expect(latest?.modelsError).toBe('not_updated');
+    expect(mocks.showNotification).not.toHaveBeenCalledWith(
+      'auth_files.models_refresh_success',
+      'success'
+    );
+
+    await act(async () => {
+      await latest?.refreshModels(qwenFile);
+    });
+
+    expect(latest?.modelsList).toEqual([{ id: 'qwen-fresh' }]);
+    expect(latest?.modelsError).toBeNull();
     expect(mocks.showNotification).toHaveBeenCalledWith(
       'auth_files.models_refresh_success',
       'success'

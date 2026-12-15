@@ -256,7 +256,7 @@ describe('authFilesApi model endpoints', () => {
   });
 
   it('publishes a selected credential catalog with the same name selector as the read', async () => {
-    mocks.post.mockResolvedValue({ models: [{ id: ' qwen3-coder-plus ' }] });
+    mocks.post.mockResolvedValue({ refreshed: true, models: [{ id: ' qwen3-coder-plus ' }] });
     const requestScope = {
       apiBase: 'http://old-cpa.local:8317',
       managementKey: 'old-cpa-key',
@@ -271,6 +271,15 @@ describe('authFilesApi model endpoints', () => {
       headers: { Authorization: 'Bearer old-cpa-key' },
       cpampScopedRequest: true,
     });
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
+
+  it('rejects a model list without a confirmed selected refresh', async () => {
+    mocks.post.mockResolvedValue({ models: [{ id: 'stale-model' }] });
+
+    await expect(authFilesApi.refreshModelsForAuthFile('runtime-qwen-1')).rejects.toThrow(
+      'selected_model_refresh_failed'
+    );
     expect(mocks.get).not.toHaveBeenCalled();
   });
 

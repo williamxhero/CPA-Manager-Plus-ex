@@ -223,6 +223,7 @@ import {
   formatQuotaRefreshErrorMessage,
   resolveQuotaRefreshErrorCode,
 } from '@/features/accounts/model/quotaRefreshErrorMessage';
+import { cloudDisplayWindows, QwenCloudDetails, QwenCloudSummary, useQwenCloudAccount } from '@/components/quota/QwenCloudAccount';
 import { startQwenConsoleLogin } from '@/services/api/credentialQuota';
 import {
   buildAccountQuotaWindowDefinitions,
@@ -5481,6 +5482,16 @@ function AccountsPageInner({
         .join('\n'),
     [rows]
   );
+  const [cloudSources, setCloudSources] = useState<{epoch: number; indexes: Set<string>}>();
+  const cloudIndexes = backendCredentialQuota && cloudSources?.epoch === credentialEvidenceScopeEpoch
+    ? cloudSources.indexes : undefined;
+  const cloudAccount = useQwenCloudAccount({
+    base: cloudIndexes?.size ? featureAvailability.managerServiceBase ?? '' : '',
+    managementKey: managementKey ?? '',
+    revision: accountQuotaRefreshRevision,
+  });
+  const isCloudRow = (row: AccountRow) => row.provider === QWEN_CONFIG.type &&
+    !!row.authIndex && cloudIndexes?.has(String(row.authIndex));
   useEffect(() => {
     if (!backendCredentialQuota || !featureAvailability.managerServiceBase || !managementKey) {
       return;
@@ -5511,6 +5522,12 @@ function AccountsPageInner({
         ) return;
         const hadVerifiedPlans = verifiedHostPlanEpochRef.current === credentialEvidenceScopeEpoch;
         const byIndex = new Map(statuses.map((status) => [status.auth_index, status]));
+        setCloudSources({
+          epoch: credentialEvidenceScopeEpoch,
+          indexes: new Set(targets.filter(({ provider, authIndex }) =>
+            provider === QWEN_CONFIG.type && byIndex.get(authIndex)?.reason === 'qwencloud_quota_unsupported'
+          ).map(({ authIndex }) => authIndex)),
+        });
         // All rows and evidence commit together. Persisted plans are not
         // displayed until this authenticated readback confirms their authority.
         commitCredentialListRead((current) => {
@@ -7917,10 +7934,10 @@ function AccountsPageInner({
     ]
   );
 
-  const launchQwenQuotaLogin = useCallback(async (): Promise<boolean> => {
+  const launchQwenQuotaLogin = useCallback(async (cloud = false): Promise<boolean> => {
     const base = featureAvailability.managerServiceBase;
     if (!base || !managementKey) return false;
-    return startQwenConsoleLogin(base, managementKey)
+    return startQwenConsoleLogin(base, managementKey, undefined, cloud ? 'qwencloud' : undefined)
       .then((result) => result.started)
       .catch(() => false);
   }, [featureAvailability.managerServiceBase, managementKey]);
@@ -7960,6 +7977,7 @@ function AccountsPageInner({
           ? { baseline: readCodexCooldownBaseline(), requestReload: () => { cooldownNeedsReload = true; } }
           : undefined;
         const qwenLoginErrors = new Set<AccountQuotaRefreshOutcome>();
+        const cloudErrors = new Set<AccountQuotaRefreshOutcome>();
         try {
           const results = await runProviderCredentialTaskPlan<
             AccountRow,
@@ -7981,6 +7999,9 @@ function AccountsPageInner({
               if (item.provider === QWEN_CONFIG.type && outcome.status === 'error' &&
                   resolveQuotaRefreshErrorCode(outcome.error) === 'not_logged_in') {
                 qwenLoginErrors.add(outcome);
+              } else if (item.provider === QWEN_CONFIG.type && outcome.status === 'error' &&
+                  resolveQuotaRefreshErrorCode(outcome.error) === 'qwencloud_quota_unsupported') {
+                cloudErrors.add(outcome);
               }
               if (outcome.status === 'success' && selectedRowKeyRef.current === item.selectionKey) {
                 selectedDetailSucceeded = true;
@@ -8011,10 +8032,16 @@ function AccountsPageInner({
           ).length;
           const loginStarted = qwenLoginErrors.size > 0 && await launchQwenQuotaLogin();
           if (!isCurrentBatch()) return;
+          const cloudStarted = cloudErrors.size > 0 && await launchQwenQuotaLogin(true);
+          if (!isCurrentBatch()) return;
+          if (cloudStarted) {
+            showNotification(t('accounts.qwencloud_started'), 'info');
+            setAccountQuotaRefreshRevision((current) => current + 1);
+          }
           if (loginStarted) showNotification(t('accounts.qwen_console_login_started'), 'info');
           const firstError = currentResults.find(
             (result): result is Extract<AccountQuotaRefreshOutcome, { status: 'error' }> =>
-              result.status === 'error' && !(loginStarted && qwenLoginErrors.has(result))
+              result.status === 'error' && !(loginStarted && qwenLoginErrors.has(result)) && !(cloudStarted && cloudErrors.has(result))
           );
           const cooldownSyncFailed = !reloaded || currentResults.some(
             (result) => result.status === 'success' && result.cooldownSyncFailed === true
@@ -8030,7 +8057,7 @@ function AccountsPageInner({
           if (selectedDetailSucceeded) {
             setAccountQuotaRefreshRevision((current) => current + 1);
           }
-          if (loginStarted && qwenLoginErrors.size === totalCount) return;
+          if ((loginStarted ? qwenLoginErrors.size : 0) + (cloudStarted ? cloudErrors.size : 0) === totalCount) return;
           if (
             taskPlan.length === 1 &&
             currentResults.length === 1 &&
@@ -8068,7 +8095,7 @@ function AccountsPageInner({
               }),
               successCount === 0 ? 'error' : 'warning'
             );
-          } else if (loginStarted || rateLimitedSuccessCount > 0 || rateLimitSkippedCount > 0 || cooldownSyncFailed) {
+          } else if (cloudStarted || loginStarted || rateLimitedSuccessCount > 0 || rateLimitSkippedCount > 0 || cooldownSyncFailed) {
             showNotification(
               t('accounts.quota_refresh_result', {
                 success: successCount,
@@ -8159,6 +8186,15 @@ function AccountsPageInner({
         const rawName = row.accountLabel || row.fileName;
         const name = accountDisplayMode === 'full' ? rawName : maskQuotaAccountText(rawName);
         if (result.status === 'error') {
+          const cloud = row.provider === QWEN_CONFIG.type &&
+            resolveQuotaRefreshErrorCode(result.error) === 'qwencloud_quota_unsupported';
+          if (cloud) {
+            const started = await launchQwenQuotaLogin(true);
+            if (!isCurrentContext()) return;
+            showNotification(t(started ? 'accounts.qwencloud_started' : 'accounts.qwencloud_failed'), started ? 'info' : 'error');
+            if (started) setAccountQuotaRefreshRevision((current) => current + 1);
+            return;
+          }
           const needsQwenLogin = row.provider === QWEN_CONFIG.type &&
             resolveQuotaRefreshErrorCode(result.error) === 'not_logged_in';
           if (needsQwenLogin) {
@@ -11892,6 +11928,7 @@ function AccountsPageInner({
     quotaLifecycleBarOverride: AccountQuotaLifecycleBarOverride,
     extraMeta?: React.ReactNode
   ) => {
+    const isCloudWindow = window.key.startsWith('qwencloud-account:');
     const windowRemaining = resolveQuotaBarRemainingPercent(
       window.remainingPercent,
       window.usedPercent
@@ -11902,21 +11939,21 @@ function AccountsPageInner({
     const relativeReset = formatQuotaResetRelative(window.resetAtMs, resetLabel, i18n.language);
     const readableLabel = getQuotaWindowReadableLabel(window, t);
     const barClass = getFallbackWindowBarClass(
-      quotaLifecycleBarOverride,
+      isCloudWindow ? null : quotaLifecycleBarOverride,
       window.remainingPercent,
       window.usedPercent
     );
-    const windowUsageData = resolveAccountQuotaWindowUsageAndForecast(
+    const windowUsageData = isCloudWindow ? null : resolveAccountQuotaWindowUsageAndForecast(
       row,
       window,
       matchingListWindowUsageByKey
     );
     const hasActual =
-      windowUsageData.hasTrustedCurrentActual &&
+      windowUsageData?.hasTrustedCurrentActual &&
       windowUsageData.currentCost !== null &&
       windowUsageData.currentTokens !== null;
     const hasForecast =
-      windowUsageData.forecastCost !== null && windowUsageData.forecastTokens !== null;
+      windowUsageData && windowUsageData.forecastCost !== null && windowUsageData.forecastTokens !== null;
     const usedFraction = formatQuotaUnitFraction(window);
     const percentText = usedFraction ?? formatPercent(windowRemaining);
     const valueParts =
@@ -11928,8 +11965,12 @@ function AccountsPageInner({
     const valueText = valueParts ? `${valueParts.prefix} ${valueParts.percent}` : '-';
     const cardTitle = [
       `${readableLabel}: ${valueText}${relativeReset ? ` | ${relativeReset}` : ''}`,
-      `${t('accounts.quota_used_short')} ${hasActual ? formatCompactUsd(windowUsageData.currentCost!) : '--'} (${hasActual ? formatCompactNumber(windowUsageData.currentTokens!) : '--'} ${t('accounts.history_tokens', { defaultValue: 'tokens' })})`,
-      `${t('accounts.quota_forecast_short')} ${hasForecast ? formatCompactUsd(windowUsageData.forecastCost!) : '--'} (${hasForecast ? formatCompactNumber(windowUsageData.forecastTokens!) : '--'} ${t('accounts.history_tokens', { defaultValue: 'tokens' })})`,
+      ...(isCloudWindow
+        ? [`${t('accounts.qwencloud_remaining')} ${windowRemaining?.toFixed(2)}%`, t('accounts.qwencloud_scope')]
+        : [
+            `${t('accounts.quota_used_short')} ${hasActual ? formatCompactUsd(windowUsageData.currentCost!) : '--'} (${hasActual ? formatCompactNumber(windowUsageData.currentTokens!) : '--'} ${t('accounts.history_tokens', { defaultValue: 'tokens' })})`,
+            `${t('accounts.quota_forecast_short')} ${hasForecast ? formatCompactUsd(windowUsageData.forecastCost!) : '--'} (${hasForecast ? formatCompactNumber(windowUsageData.forecastTokens!) : '--'} ${t('accounts.history_tokens', { defaultValue: 'tokens' })})`,
+          ]),
       resetDisplayLabel && resetDisplayLabel !== '-'
         ? `${t('accounts.col_reset')}: ${resetDisplayLabel}`
         : '',
@@ -11990,47 +12031,53 @@ function AccountsPageInner({
           <span className={`${styles.quotaBar} ${barClass}`} style={{ width: `${windowWidth}%` }} />
         </span>
         <span className={styles.quotaWindowUsageLine}>
-          <span
-            className={styles.quotaUsageGroup}
-            data-account-quota-usage="actual"
-            data-usage-state={hasActual ? 'ready' : 'empty'}
-            title={`${t('accounts.quota_used_short')}: ${hasActual ? formatCompactUsd(windowUsageData.currentCost!) : '--'} (${hasActual ? formatCompactNumber(windowUsageData.currentTokens!) : '--'} tokens)`}
-          >
-            <span className={styles.quotaUsageIcon} aria-label={t('accounts.quota_used_short')}>
-              <IconChartLine size={10} />
-            </span>
-            <span className={styles.quotaWindowCost}>
-              {hasActual ? formatCompactUsd(windowUsageData.currentCost!) : '--'}
-            </span>
-            <span className={styles.quotaWindowSlash} aria-hidden="true">
-              /
-            </span>
-            <span className={styles.quotaWindowTokenCompact}>
-              {hasActual ? formatCompactNumber(windowUsageData.currentTokens!) : '--'}
-            </span>
-          </span>
-          <span
-            className={styles.quotaForecastGroup}
-            data-account-quota-usage="forecast"
-            data-usage-state={hasForecast ? 'ready' : 'empty'}
-            title={`${t('accounts.quota_forecast_short')}: ${hasForecast ? formatCompactUsd(windowUsageData.forecastCost!) : '--'} (${hasForecast ? formatCompactNumber(windowUsageData.forecastTokens!) : '--'} tokens)`}
-          >
-            <span
-              className={styles.quotaForecastIcon}
-              aria-label={t('accounts.quota_forecast_short')}
-            >
-              <IconTrendingUp size={10} />
-            </span>
-            <span className={styles.quotaWindowCostPredicted}>
-              {hasForecast ? formatCompactUsd(windowUsageData.forecastCost!) : '--'}
-            </span>
-            <span className={styles.quotaWindowSlash} aria-hidden="true">
-              /
-            </span>
-            <span className={styles.quotaWindowTokenPredictedCompact}>
-              {hasForecast ? formatCompactNumber(windowUsageData.forecastTokens!) : '--'}
-            </span>
-          </span>
+          {isCloudWindow ? (
+            <QwenCloudSummary compact quota={cloudAccount.quota} />
+          ) : (
+            <>
+              <span
+                className={styles.quotaUsageGroup}
+                data-account-quota-usage="actual"
+                data-usage-state={hasActual ? 'ready' : 'empty'}
+                title={`${t('accounts.quota_used_short')}: ${hasActual ? formatCompactUsd(windowUsageData.currentCost!) : '--'} (${hasActual ? formatCompactNumber(windowUsageData.currentTokens!) : '--'} tokens)`}
+              >
+                <span className={styles.quotaUsageIcon} aria-label={t('accounts.quota_used_short')}>
+                  <IconChartLine size={10} />
+                </span>
+                <span className={styles.quotaWindowCost}>
+                  {hasActual ? formatCompactUsd(windowUsageData.currentCost!) : '--'}
+                </span>
+                <span className={styles.quotaWindowSlash} aria-hidden="true">
+                  /
+                </span>
+                <span className={styles.quotaWindowTokenCompact}>
+                  {hasActual ? formatCompactNumber(windowUsageData.currentTokens!) : '--'}
+                </span>
+              </span>
+              <span
+                className={styles.quotaForecastGroup}
+                data-account-quota-usage="forecast"
+                data-usage-state={hasForecast ? 'ready' : 'empty'}
+                title={`${t('accounts.quota_forecast_short')}: ${hasForecast ? formatCompactUsd(windowUsageData.forecastCost!) : '--'} (${hasForecast ? formatCompactNumber(windowUsageData.forecastTokens!) : '--'} tokens)`}
+              >
+                <span
+                  className={styles.quotaForecastIcon}
+                  aria-label={t('accounts.quota_forecast_short')}
+                >
+                  <IconTrendingUp size={10} />
+                </span>
+                <span className={styles.quotaWindowCostPredicted}>
+                  {hasForecast ? formatCompactUsd(windowUsageData.forecastCost!) : '--'}
+                </span>
+                <span className={styles.quotaWindowSlash} aria-hidden="true">
+                  /
+                </span>
+                <span className={styles.quotaWindowTokenPredictedCompact}>
+                  {hasForecast ? formatCompactNumber(windowUsageData.forecastTokens!) : '--'}
+                </span>
+              </span>
+            </>
+          )}
           {relativeReset ? (
             <span
               className={styles.quotaWindowResetTime}
@@ -12072,7 +12119,7 @@ function AccountsPageInner({
     const quotaWindows =
       quotaDisplayWindowsByRowKey.get(row.selectionKey) ?? buildQuotaDisplayWindows(row);
     const quotaLifecycleBarOverride = getAccountQuotaLifecycleBarOverride(row.quota.status);
-    const mainListWindows = selectAccountQuotaMainListWindows(
+    const mainListWindows = isCloudRow(row) ? cloudDisplayWindows(cloudAccount.quota, t) : selectAccountQuotaMainListWindows(
       row,
       quotaWindows,
       getMainListQuotaWindowLimit(effectiveLayoutMode, row)
@@ -12100,7 +12147,8 @@ function AccountsPageInner({
       codexResetCreditsCount > 0;
     const providerIcon = getAuthFileIcon(row.provider, resolvedTheme);
     const quotaEmptyLabel =
-      quotaWindows.length > 0 ? t('accounts.quota_details_only') : t('accounts.quota_source_none');
+      isCloudRow(row) ? t('accounts.qwencloud_scope') :
+        quotaWindows.length > 0 ? t('accounts.quota_details_only') : t('accounts.quota_source_none');
     const quotaWindowTitle =
       mainListWindows
         .map((window) => {
@@ -12774,7 +12822,7 @@ function AccountsPageInner({
                       </div>
                     ) : (
                       <span className={styles.quotaEmptyState} data-account-quota-empty="true">
-                        {ctx.quotaEmptyLabel}
+                        {isCloudRow(row) ? <QwenCloudSummary quota={cloudAccount.quota} /> : ctx.quotaEmptyLabel}
                       </span>
                     )}
                   </div>
@@ -13029,7 +13077,7 @@ function AccountsPageInner({
                                 className={styles.quotaEmptyState}
                                 data-account-quota-empty="true"
                               >
-                                {ctx.quotaEmptyLabel}
+                                {isCloudRow(row) ? <QwenCloudSummary quota={cloudAccount.quota} /> : ctx.quotaEmptyLabel}
                               </span>
                             )}
                           </span>
@@ -13213,6 +13261,7 @@ function AccountsPageInner({
       if (detailTab === 'quota') {
         return (
           <AccountQuotaTab
+            accountQuota={isCloudRow(selectedRow) ? <QwenCloudDetails {...cloudAccount} /> : undefined}
             detailView={detailView}
             windowUsageError={accountWindowUsageError}
             historyAvailable={requestHistoryAvailable}

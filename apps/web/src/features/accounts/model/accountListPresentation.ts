@@ -803,6 +803,7 @@ const resolveLatestAvailableEvidence = (
 
 type HealthStatusResolution = {
   status: AccountListHealthStatusKey;
+  labelKey?: string;
   tooltipKey: string;
   tooltipParams?: HealthTooltipParams;
   reasonKey: string;
@@ -920,9 +921,17 @@ const resolveHealthStatus = (
         )
       : '';
     const requestRequiresReauth = authenticationSource === 'request';
+    const isQwenInferenceAuthFailure =
+      requestRequiresReauth || authenticationSource === 'observed_header';
+    const qwenAuthLabel = isQwenInferenceAuthFailure
+      ? 'qwen_inference_auth_failure'
+      : 'qwen_auth_problem';
     return {
       status: 'reauth',
-      tooltipKey: 'accounts.health_tip_reauth',
+      ...(row.provider === 'qwen' ? { labelKey: `accounts.health_${qwenAuthLabel}` } : {}),
+      tooltipKey: row.provider === 'qwen'
+        ? `accounts.health_tip_${qwenAuthLabel}`
+        : 'accounts.health_tip_reauth',
       tooltipParams: { detail: authenticationDetail },
       reasonKey: quotaRefreshStatusCode
         ? 'accounts.health_reason_reauth_quota_refresh'
@@ -1224,11 +1233,12 @@ const resolveHealthStatus = (
 
   return {
     status: 'raw',
-    tooltipKey: 'accounts.health_tip_raw',
+    labelKey: row.provider === 'qwen' ? 'accounts.health_qwen_pending' : undefined,
+    tooltipKey: row.provider === 'qwen' ? 'accounts.health_tip_qwen_pending' : 'accounts.health_tip_raw',
     tooltipParams: {
       detail: getFirstDetail(row.statusMessage, row.quota.error, row.quota.status),
     },
-    reasonKey: 'accounts.health_reason_raw',
+    reasonKey: row.provider === 'qwen' ? 'accounts.health_tip_qwen_pending' : 'accounts.health_reason_raw',
     reasonTone: 'muted',
   };
 };
@@ -1382,7 +1392,7 @@ export const buildAccountListItem = (
     },
     health: {
       status: health.status,
-      labelKey: `accounts.health_${health.status}`,
+      labelKey: health.labelKey ?? `accounts.health_${health.status}`,
       tooltipKey: health.tooltipKey,
       tooltipParams: health.tooltipParams ?? {},
       reasonKey: health.reasonKey,

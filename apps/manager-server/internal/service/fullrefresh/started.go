@@ -9,20 +9,28 @@ func (s *Service) SubscribeStarted(observer StartedObserver) {
 	if observer == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.startedMu.Lock()
+	defer s.startedMu.Unlock()
 	s.startedObservers = append(s.startedObservers, observer)
 }
+
+func (s *Service) registerPurpose(purpose Purpose) func(string) {
+	return func(jobID string) {
+		s.startedMu.Lock()
+		defer s.startedMu.Unlock()
+		s.purposes[jobID] = purpose
+	}
+}
+
 func (s *Service) notifyStarted(ctx context.Context, event StartedObservation) error {
-	s.mu.Lock()
+	s.startedMu.Lock()
 	event.Purpose = s.purposes[event.AttemptID]
 	if event.Purpose == "" {
 		event.Purpose = Manual
 	}
 	observers := append([]StartedObserver(nil), s.startedObservers...)
-	closed := s.closed
-	s.mu.Unlock()
-	if closed {
+	s.startedMu.Unlock()
+	if s.ctx.Err() != nil {
 		return ErrUnavailable
 	}
 	for _, observer := range observers {

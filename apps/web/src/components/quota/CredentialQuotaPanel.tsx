@@ -1,3 +1,4 @@
+import { QwenCloudAccount } from './QwenCloudAccount';
 import { Button } from '@/components/ui/Button';
 import { formatDateTime } from '@/utils/format';
 import { useTranslation } from 'react-i18next';
@@ -5,6 +6,8 @@ import { refreshCredentialSource, type RefreshProgress } from '@/services/api/fu
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   credentialQuotaRequest,
+  hasCredentialQuotaSourceDiagnostic,
+  requiresQwenConsoleLogin,
   startQwenConsoleLogin,
   type CredentialQuotaStatus,
   type QuotaWindows,
@@ -22,11 +25,13 @@ export function CredentialQuotaPanel({
   managementKey,
   authIndex,
   revision,
+  cloudOnly = false,
 }: {
   base: string;
   managementKey: string;
   authIndex?: string;
   revision?: string | number;
+  cloudOnly?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const context = useMemo(
@@ -93,10 +98,11 @@ export function CredentialQuotaPanel({
   const failureText = failedCode
     ? t(`accounts.quota_refresh_error_${failedCode}`, { defaultValue: '' })
     : '';
-  const sourceReason = failureText || (data?.reason === 'account_authority_unverified'
-    ? t('accounts.quota_refresh_error_account_authority_unverified')
-    : data?.reason);
-  const needsConsoleLogin = data?.protocol === 'qwen-coding-plan-cli' && failedCode === 'not_logged_in';
+  const reason = data?.reason;
+  const sourceReason = failureText || (hasCredentialQuotaSourceDiagnostic(reason)
+    ? t(`accounts.quota_refresh_error_${reason}`)
+    : reason);
+  const needsConsoleLogin = requiresQwenConsoleLogin(data?.protocol, failedCode);
   const requestConsoleLogin = async (signal: AbortSignal): Promise<'started' | 'failed'> => {
     const result = await startQwenConsoleLogin(base, managementKey, signal).catch(() => undefined);
     return result?.started ? 'started' : 'failed';
@@ -118,6 +124,7 @@ export function CredentialQuotaPanel({
     pending.current = abort;
     const valid = () => !abort.signal.aborted && current.current === context;
     setView({ context, data, busy: true });
+    let consoleLogin: 'started' | 'failed' | undefined;
     try {
       const job = await refreshCredentialSource(
         base,
@@ -135,7 +142,14 @@ export function CredentialQuotaPanel({
         (progress) => {
           if (valid()) setView({ context, data, busy: true, progress });
         }
-      ).catch((error: unknown) => {
+      ).catch(async (error: unknown) => {
+        if (
+          valid() && error instanceof Error &&
+          requiresQwenConsoleLogin(data.protocol, error.message)
+        ) {
+          consoleLogin = await requestConsoleLogin(abort.signal);
+          return undefined;
+        }
         // A completed upstream failure is persisted too. Read its safe status
         // and stale last-success value below; never replay the failed query.
         const control = new Set([
@@ -157,10 +171,6 @@ export function CredentialQuotaPanel({
         abort.signal
       );
       if (!valid()) return;
-      const consoleLogin = next.protocol === 'qwen-coding-plan-cli' &&
-        next.attempt?.errorCode === 'not_logged_in'
-        ? await requestConsoleLogin(abort.signal)
-        : undefined;
       if (valid())
         setView({
           context,
@@ -179,10 +189,15 @@ export function CredentialQuotaPanel({
             error instanceof Error && error.message === 'identity_or_source_changed'
               ? undefined
               : data,
+          consoleLogin,
           error: 'credential_quota_request_failed',
         });
     }
   };
+  if (reason === 'qwencloud_quota_unsupported') {
+    return <QwenCloudAccount base={base} managementKey={managementKey} revision={revision} />;
+  }
+  if (cloudOnly) return null;
   return (
     <section aria-label={t('credential_policy.backend_quota')} data-credential-quota="true">
       <h3>{t('credential_policy.windows_title')}</h3>

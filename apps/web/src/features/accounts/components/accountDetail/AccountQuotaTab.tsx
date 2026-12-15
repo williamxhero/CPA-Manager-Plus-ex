@@ -95,6 +95,7 @@ const MetricCell = ({ icon, tone, label, value, valueTitle }: MetricCellProps): 
 };
 
 interface AccountQuotaTabProps {
+  accountQuota?: JSX.Element;
   detailView: AccountDetailViewModel;
   windowUsageError: string;
   historyAvailable: boolean;
@@ -135,6 +136,7 @@ const renderResetCreditRemainingText = (
 };
 
 export function AccountQuotaTab({
+  accountQuota,
   detailView,
   windowUsageError,
   historyAvailable,
@@ -202,6 +204,7 @@ export function AccountQuotaTab({
         </div>
       </div>
 
+      {accountQuota}
       <section className={styles.quotaSummaryPanel} data-account-quota-usage-summary="true">
         <div className={styles.quotaSummaryHeading}>
           <h3>{t('accounts.detail_total_usage', { defaultValue: '凭证总体用量' })}</h3>
@@ -248,7 +251,7 @@ export function AccountQuotaTab({
 
 
 
-      {standardWindows.length > 0 || allWindows.length === 0 ? (
+      {standardWindows.length > 0 || (!accountQuota && allWindows.length === 0) ? (
         <section className={styles.quotaSection} data-quota-window-group="standard">
           <div className={styles.quotaSectionHeading}>
             <h3>{t('accounts.detail_quota_standard_title', { defaultValue: '标准额度' })}</h3>

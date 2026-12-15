@@ -1,5 +1,7 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
+import { cloudDisplayWindows } from './QwenCloudAccount';
+import type { TFunction } from 'i18next';
 import { CredentialQuotaPanel } from './CredentialQuotaPanel';
 
 // Real i18next resolves a missing key to defaultValue; mirror that here so an
@@ -7,10 +9,12 @@ import { CredentialQuotaPanel } from './CredentialQuotaPanel';
 const { translations } = vi.hoisted(() => ({
   translations: {
     'accounts.quota_refresh_error_not_logged_in': 'Qwen console is not logged in',
+    'accounts.quota_refresh_error_qwencloud_quota_unsupported': 'QwenCloud quota lookup is unavailable',
     'accounts.qwen_console_login': 'Sign in',
   } as Record<string, string>,
 }));
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (importOriginal) => ({
+  ...await importOriginal<typeof import('react-i18next')>(),
   useTranslation: () => ({
     t: (key: string, options?: { defaultValue?: string }) =>
       translations[key] ?? options?.defaultValue ?? key,
@@ -46,6 +50,34 @@ it('invalidates persisted row display on a credential mutation even if auth_inde
     finish(json(status(77)));
   });
   expect(JSON.stringify(renderer.toJSON())).toContain('77');
+  await act(async () => renderer.unmount());
+});
+
+it('refreshes the QwenCloud account without invoking Bailian login', async () => {
+  const request = vi.fn(async (url: string, init: RequestInit) => {
+    if (init.method === 'POST') {
+      expect(JSON.parse(String(init.body))).toEqual({ consoleSite: 'qwencloud' });
+      return json({ started: true });
+    }
+    if (url.includes('qwen-console-login')) return json({status: 'success', windows:[{edition:'individual', name:'Monthly', unit:'percent', remaining:63.69}, {edition:'team', name:'Weekly', unit:'credits', remaining:342}]});
+    return json({
+    ...status(),
+    protocol: 'unavailable',
+    state: 'unsupported',
+    reason: 'qwencloud_quota_unsupported',
+    lastSuccess: undefined,
+  }); });
+  vi.stubGlobal('fetch', request);
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(<CredentialQuotaPanel base="http://manager" managementKey="test" authIndex="a" />);
+  });
+  expect(JSON.stringify(renderer.toJSON())).toContain('342');
+  const bar = renderer.root.findByProps({ 'data-quota-progress': 'shared' });
+  expect(bar.findAll(node => node.props.style?.width === '64%')).toHaveLength(1);
+  expect(renderer.root.findByType('button').props.disabled).toBe(false);
+  await act(async () => renderer.root.findByType('button').props.onClick());
+  expect(request).toHaveBeenCalledTimes(4);
   await act(async () => renderer.unmount());
 });
 
@@ -280,10 +312,10 @@ it('reads persisted windows without querying or downloading credentials', async 
   await act(async () => renderer.unmount());
 });
 
-it('localizes a bounded Qwen failure code and keeps an unknown code on the raw reason', async () => {
+it.each(['qwen-coding-plan-cli', 'qwen-token-plan-cli'])('localizes %s login failures', async (protocol) => {
   const failed = (errorCode: string) => ({
     ...status(),
-    protocol: 'qwen-coding-plan-cli',
+    protocol,
     reason: 'configured_cli_source',
     stale: false,
     lastSuccess: undefined,
@@ -300,6 +332,7 @@ it('localizes a bounded Qwen failure code and keeps an unknown code on the raw r
   });
   expect(JSON.stringify(renderer.toJSON())).toContain('Qwen console is not logged in');
   expect(JSON.stringify(renderer.toJSON())).toContain('Sign in');
+  expect(request).toHaveBeenCalledTimes(1);
   // A code outside the selected-source vocabulary invents no copy: the panel
   // keeps printing the raw producer reason it always printed.
   answer = failed('QUOTA_AUTH_ERROR');
@@ -313,4 +346,63 @@ it('localizes a bounded Qwen failure code and keeps an unknown code on the raw r
   expect(rendered).toContain('configured_cli_source');
   expect(rendered).not.toContain('QUOTA_AUTH_ERROR');
   await act(async () => renderer.unmount());
+});
+
+it.each(['qwen-coding-plan-cli', 'qwen-token-plan-cli'])(
+  'launches %s authorization from the completed refresh before rereading status',
+  async (protocol) => {
+    const data = { ...status(), protocol };
+    const source = {
+      targets: data.targets,
+      sourceId: data.sourceId,
+      subjectId: data.subjectId,
+      queryVersion: data.queryVersion,
+      queryCapable: true,
+      request: { kind: 'credential_quota', credential: { ...data, auth_index: 'a' } },
+    };
+    let reads = 0;
+    const request = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/qwen-console-login')) return json({ started: true });
+      if (url.endsWith('/full-refresh')) {
+        if (init?.method === 'GET') return json({ scope: data.scope, sources: [source] });
+        return json({
+          state: 'partial',
+          failed: 1,
+          items: [{ attempt: { queryStatus: 'auth_error', errorCode: 'not_logged_in' } }],
+        });
+      }
+      return reads++ === 0
+        ? json(data)
+        : Response.json({ error: 'identity_changed' }, { status: 409 });
+    });
+    vi.stubGlobal('fetch', request);
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(
+        <CredentialQuotaPanel base="http://manager" managementKey="test" authIndex="a" />
+      );
+    });
+    await act(async () => {
+      renderer.root.findByType('button').props.onClick();
+    });
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      'http://manager/usage-service/credential-quota?authIndex=a',
+      'http://manager/usage-service/full-refresh',
+      'http://manager/usage-service/full-refresh',
+      'http://manager/usage-service/qwen-console-login',
+      'http://manager/usage-service/credential-quota?authIndex=a',
+    ]);
+    expect(JSON.stringify(renderer.toJSON())).toContain('accounts.qwen_console_login_started');
+    await act(async () => renderer.unmount());
+  }
+);
+
+it('keeps depleted account windows and never invents a percentage without a total', () => {
+  const windows = cloudDisplayWindows({status:'success', windows:[
+    {edition:'individual', name:'Monthly', unit:'percent', remaining:0, resetAt:'2026-12-17T16:00:00Z'},
+    {edition:'team', name:'Weekly', unit:'credits', used:50, total:200},
+    {edition:'team', name:'5-hour', unit:'credits', remaining:342},
+  ]}, ((key:string) => key) as TFunction);
+  expect(windows.map(w => w.remainingPercent)).toEqual([0,75]);
+  expect(windows[0].resetAtMs).toBe(Date.parse('2026-12-17T16:00:00Z'));
 });

@@ -19,7 +19,7 @@ type ModelDefinitionsError = 'unsupported' | 'failed' | null;
  * an explicit refresh (POST `/auth-files/models`). Reads stay GET everywhere; a
  * provider listed here swaps only the explicit refresh call, never the open/autoload read.
  */
-export const EXPLICIT_CATALOG_REFRESH_PROVIDERS: ReadonlySet<string> = new Set(['qwen']);
+export const EXPLICIT_CATALOG_REFRESH_PROVIDERS: ReadonlySet<string> = new Set(['qwen', 'opencode-go']);
 
 const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message.trim() : '';
@@ -165,9 +165,10 @@ export function useAuthFilesModels(
       // Explicit refresh may have to publish the catalog first: those providers
       // answer only on POST, while the ordinary open/autoload read stays GET.
       const publishesCatalogOnRefresh = force && EXPLICIT_CATALOG_REFRESH_PROVIDERS.has(provider);
-      // CPA runtime identifies Gemini OAuth credentials as `gemini-cli`, while
-      // the static model-definition endpoint exposes that catalog as `gemini`.
-      const definitionsChannel = provider === 'gemini-cli' ? 'gemini' : provider;
+      // Provider-wide definitions can belong to a different plan from this credential.
+      // The static endpoint uses `gemini` for `gemini-cli` credentials.
+      const definitionsChannel =
+        EXPLICIT_CATALOG_REFRESH_PROVIDERS.has(provider) ? '' : provider === 'gemini-cli' ? 'gemini' : provider;
       const definitionsCacheKey = definitionsChannel
         ? getScopedDefinitionsKey(requestConnectionKey, definitionsChannel)
         : '';
@@ -176,7 +177,8 @@ export function useAuthFilesModels(
       setModelsSelectionKey(selectionKey);
       setModelsFileName(item.name);
       setModelsFileType(provider);
-      const notUpdated = providerModelsNotUpdatedRef.current.has(cacheKey);
+      const notUpdated =
+        !publishesCatalogOnRefresh && providerModelsNotUpdatedRef.current.has(cacheKey);
       setModelsError(notUpdated ? 'not_updated' : null);
       setModelsModalOpen(true);
       setModelsRefreshing(force);
@@ -229,6 +231,7 @@ export function useAuthFilesModels(
           modelsRequestSucceeded = !notUpdated;
           modelsCacheRef.current.set(cacheKey, modelsResult.value);
           staleModelsRef.current.delete(cacheKey);
+          if (publishesCatalogOnRefresh) providerModelsNotUpdatedRef.current.delete(cacheKey);
           setModelsList(modelsResult.value);
         }
       } else if (!notUpdated) {
@@ -238,7 +241,17 @@ export function useAuthFilesModels(
           // success toast, because neither would prove Core published a catalog.
           setModelsError(publishesCatalogOnRefresh ? 'refresh_unsupported' : 'unsupported');
         } else {
-          setModelsError('failed');
+          const status = getHttpStatusCode(modelsResult.reason);
+          if (
+            publishesCatalogOnRefresh &&
+            cachedModels?.length &&
+            (status == null || status === 502)
+          ) {
+            providerModelsNotUpdatedRef.current.add(cacheKey);
+            setModelsError('not_updated');
+          } else {
+            setModelsError('failed');
+          }
           showNotification(
             `${t('notification.load_failed')}: ${errorMessage || t('common.unknown_error')}`,
             'error'
@@ -259,6 +272,12 @@ export function useAuthFilesModels(
 
       if (force && modelsRequestSucceeded) {
         if (
+          publishesCatalogOnRefresh &&
+          modelsResult.status === 'fulfilled' &&
+          modelsResult.value.length === 0
+        ) {
+          showNotification(t('auth_files.models_empty'), 'warning');
+        } else if (
           definitionsResult.status === 'rejected' &&
           !isUnsupportedEndpointError(definitionsResult.reason, true)
         ) {

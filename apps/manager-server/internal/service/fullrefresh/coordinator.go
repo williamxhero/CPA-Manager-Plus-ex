@@ -422,7 +422,7 @@ func (s *Service) sweep() {
 						item.NextDueMS = due
 					}
 				}
-				accepted, err := s.admit(ctx, item, admitted < 4 && !covered)
+				accepted, err := s.admit(ctx, item, p.Purpose, admitted < 4 && !covered)
 				if errors.Is(err, cq.ErrBusy) {
 					admitted = 4
 					continue
@@ -450,9 +450,6 @@ func (s *Service) sweep() {
 				item.Outcome = "running"
 				item.Queried = true
 				s.markAdmitted(ctx, p, item)
-				if s.purposes[item.JobID] == "" {
-					s.purposes[item.JobID] = p.Purpose
-				}
 				if item.Joined {
 					for _, other := range s.rounds {
 						for j := range other.Items {
@@ -580,12 +577,14 @@ func (s *Service) Subscribe(observer Observer) {
 	s.observers = append(s.observers, observer)
 }
 func (s *Service) notify(event CompletedObservation) {
-	s.mu.Lock()
+	s.startedMu.Lock()
 	event.Purpose = s.purposes[event.AttemptID]
 	if event.Purpose == "" {
 		event.Purpose = Manual
 	}
 	delete(s.purposes, event.AttemptID)
+	s.startedMu.Unlock()
+	s.mu.Lock()
 	observers := append([]Observer(nil), s.observers...)
 	closed := s.closed
 	s.mu.Unlock()
@@ -608,7 +607,7 @@ func (s *Service) completedCredential(job cq.Job, status cq.Status) {
 	s.notify(CompletedObservation{Source: SourceRequest{Kind: Credential, Credential: &q}, AttemptID: job.ID, Credential: &status})
 }
 
-func (s *Service) admit(ctx context.Context, item *Item, canStart bool) (bool, error) {
+func (s *Service) admit(ctx context.Context, item *Item, purpose Purpose, canStart bool) (bool, error) {
 	switch item.Request.Kind {
 	case Credential:
 		job, joined, err := s.Credential.TryJoin(ctx, *item.Request.Credential)
@@ -622,13 +621,11 @@ func (s *Service) admit(ctx context.Context, item *Item, canStart bool) (bool, e
 			if !canStart {
 				return false, nil
 			}
-			if item.resetRequiredFromMS != 0 {
-				job, err = s.Credential.StartRecheck(ctx, *item.Request.Credential, item.resetRequiredFromMS)
-			} else if item.refreshModels {
-				job, err = s.Credential.StartWithModels(ctx, *item.Request.Credential)
-			} else {
-				job, err = s.Credential.Start(ctx, *item.Request.Credential)
-			}
+			job, err = s.Credential.StartWithOptions(ctx, *item.Request.Credential, cq.StartOptions{
+				RefreshModels:  item.resetRequiredFromMS == 0 && item.refreshModels,
+				RequiredFromMS: item.resetRequiredFromMS,
+				Admitted:       s.registerPurpose(purpose),
+			})
 		}
 		if err != nil {
 			return false, err

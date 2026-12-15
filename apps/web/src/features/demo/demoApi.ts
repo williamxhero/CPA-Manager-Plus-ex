@@ -683,6 +683,7 @@ export async function handleDemoApiRequest<T = unknown>(
   if (pathname === '/auth-files/models') {
     const file = findDemoAuthFile(params.get('name') ?? '');
     return {
+      ...(method === 'post' ? { refreshed: true } : {}),
       models: file ? getDemoModelsForProvider(String(file.type ?? file.provider ?? '')) : [],
     } as T;
   }

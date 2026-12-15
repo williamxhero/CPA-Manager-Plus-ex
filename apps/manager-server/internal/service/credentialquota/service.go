@@ -157,7 +157,6 @@ func WithBudget(b *managementquery.Budget) Option {
 	}
 }
 
-// SetCompletionObserver is startup wiring, not a second query path.
 // SetStartedObserver is coordinator startup wiring. Called after durable job
 // creation, outside locks, before upstream I/O; failure prevents the query.
 func (s *Service) SetStartedObserver(fn func(context.Context, Job) error) {
@@ -165,15 +164,8 @@ func (s *Service) SetStartedObserver(fn func(context.Context, Job) error) {
 	defer s.mu.Unlock()
 	s.starting = fn
 }
-func (s *Service) queryStarted(ctx context.Context, job Job) error {
-	s.mu.Lock()
-	observer := s.starting
-	s.mu.Unlock()
-	if observer != nil {
-		return observer(ctx, job)
-	}
-	return ctx.Err()
-}
+
+// SetCompletionObserver is startup wiring, not a second query path.
 func (s *Service) SetCompletionObserver(fn func(Job, Status)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -406,16 +398,24 @@ func (s *Service) InventoryStatuses(ctx context.Context, n *rc.Negotiated) ([]St
 	return out, nil
 }
 func (s *Service) Start(ctx context.Context, q Query) (Job, error) {
-	return s.start(ctx, q, 0, false)
+	return s.StartWithOptions(ctx, q, StartOptions{})
 }
 
 // StartWithModels is for an authenticated, selected manual refresh. Intent is
 // separate from the issued Query, which carries identity but no client flag.
 func (s *Service) StartWithModels(ctx context.Context, q Query) (Job, error) {
-	return s.start(ctx, q, 0, true)
+	return s.StartWithOptions(ctx, q, StartOptions{RefreshModels: true})
 }
 
-func (s *Service) start(ctx context.Context, q Query, requiredFrom int64, refreshModels bool) (Job, error) {
+type StartOptions struct {
+	RefreshModels  bool
+	RequiredFromMS int64
+	// Admitted registers caller state after durable creation and before the
+	// worker starts. It must not do I/O or call back into the quota service.
+	Admitted func(jobID string)
+}
+
+func (s *Service) StartWithOptions(ctx context.Context, q Query, opts StartOptions) (Job, error) {
 	started := time.Now()
 	if q.Version < 0 || q.Version >= 9007199254740991 || q.TimeoutMS < 0 || q.TimeoutMS > 60000 {
 		return Job{}, ErrInput
@@ -431,7 +431,7 @@ func (s *Service) start(ctx context.Context, q Query, requiredFrom int64, refres
 	if err != nil || !sameSourceIdentity(source, q) {
 		return Job{}, ErrIdentity
 	}
-	refreshModels = refreshModels && source.Protocol == "codex-oauth-wham" && source.AccountProvenance == "selected_oauth_account"
+	refreshModels := opts.RefreshModels && source.Protocol == "codex-oauth-wham" && source.AccountProvenance == "selected_oauth_account"
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	id := key(q.Binding)
@@ -459,12 +459,12 @@ func (s *Service) start(ctx context.Context, q Query, requiredFrom int64, refres
 		// completion consumer still owns the old worker's budget lease.
 		delete(s.running, flight)
 	}
-	if requiredFrom > 0 {
+	if opts.RequiredFromMS > 0 {
 		covered, err := s.RecheckQueryStartedAt(ctx, q)
 		if err != nil {
 			return Job{}, err
 		}
-		if covered >= requiredFrom {
+		if covered >= opts.RequiredFromMS {
 			return Job{}, ErrRecheckCovered
 		}
 	}
@@ -505,10 +505,13 @@ func (s *Service) start(ctx context.Context, q Query, requiredFrom int64, refres
 		return Job{}, err
 	}
 	s.running[flight] = job.ID
-	go s.run(job, source, id, flight, started)
+	if opts.Admitted != nil {
+		opts.Admitted(job.ID)
+	}
+	go s.run(job, source, id, flight, started, s.starting)
 	return job, nil
 }
-func (s *Service) run(job Job, source Source, id, flight string, started time.Time) {
+func (s *Service) run(job Job, source Source, id, flight string, started time.Time, starting func(context.Context, Job) error) {
 	defer func() {
 		s.mu.Lock()
 		if s.running[flight] == job.ID {
@@ -540,7 +543,10 @@ func (s *Service) run(job Job, source Source, id, flight string, started time.Ti
 		RefreshModels: job.RefreshModels,
 	}
 	var result CoreObservation
-	startErr := s.queryStarted(network, job)
+	startErr := network.Err()
+	if startErr == nil && starting != nil {
+		startErr = starting(network, job)
+	}
 	err := startErr
 	if err == nil {
 		err = s.Identity.CredentialQuotaRequest(network, query, &result)
