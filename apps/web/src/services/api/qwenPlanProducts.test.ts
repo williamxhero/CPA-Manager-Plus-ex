@@ -4,6 +4,7 @@ import {
   defaultQwenPlanEndpoint,
   readQwenPlanEndpointIssue,
   QWEN_CODING_PLAN_URLS,
+  QWEN_LEGACY_TOKEN_PLAN_URL,
   QWEN_TOKEN_PLAN_URL,
 } from './qwenPlanProducts';
 
@@ -14,7 +15,7 @@ const CUSTOM = 'https://proxy.example.internal/qwen/v1';
 describe('Qwen plan endpoints', () => {
   it('states the official default endpoints for both products', () => {
     expect(QWEN_TOKEN_PLAN_URL).toBe(
-      'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1'
+      'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1'
     );
     expect(QWEN_CODING_PLAN_URLS).toEqual([CODING_CHINA, CODING_INTL]);
     expect(defaultQwenPlanEndpoint('token-plan')).toBe(QWEN_TOKEN_PLAN_URL);
@@ -24,12 +25,17 @@ describe('Qwen plan endpoints', () => {
 
   it('classifies only official hosts and never guesses a custom one', () => {
     expect(classifyQwenPlanEndpoint(QWEN_TOKEN_PLAN_URL)).toBe('token-plan');
+    expect(classifyQwenPlanEndpoint('https://token-plan.maas.qwencloudapi.com./compatible-mode/v1')).toBe(
+      'token-plan'
+    );
+    expect(classifyQwenPlanEndpoint(QWEN_LEGACY_TOKEN_PLAN_URL)).toBe('token-plan');
     expect(classifyQwenPlanEndpoint('https://token-plan.cn-hangzhou.maas.aliyuncs.com/v1')).toBe(
       'token-plan'
     );
     expect(classifyQwenPlanEndpoint(CODING_CHINA)).toBe('coding-plan');
     expect(classifyQwenPlanEndpoint(CODING_INTL)).toBe('coding-plan');
     expect(classifyQwenPlanEndpoint(CUSTOM)).toBe('unknown');
+    expect(classifyQwenPlanEndpoint('https://token-plan.cn-beijing.maas.qianwenaiapi.com/v1')).toBe('unknown');
     expect(classifyQwenPlanEndpoint('')).toBe('unknown');
     expect(classifyQwenPlanEndpoint('not a url')).toBe('unknown');
   });
@@ -50,6 +56,7 @@ describe('Qwen plan endpoints', () => {
 
   it('accepts a coherent official endpoint and any custom endpoint', () => {
     expect(readQwenPlanEndpointIssue('token-plan', QWEN_TOKEN_PLAN_URL)).toBeNull();
+    expect(readQwenPlanEndpointIssue('token-plan', QWEN_LEGACY_TOKEN_PLAN_URL)).toBeNull();
     expect(readQwenPlanEndpointIssue('coding-plan', CODING_CHINA)).toBeNull();
     expect(readQwenPlanEndpointIssue('coding-plan', CODING_INTL)).toBeNull();
     // Custom hosts carry no product evidence, so the Manager must not invent one.

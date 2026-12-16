@@ -6,6 +6,7 @@ import {
   type CoolingPolicy,
 } from '@/types';
 import type { AuthFileFieldsPatch } from '@/services/api/authFiles';
+import { QWEN_LEGACY_TOKEN_PLAN_URL } from '@/services/api/qwenPlanProducts';
 import {
   normalizeExcludedModels,
   normalizeProviderKey,
@@ -236,7 +237,7 @@ const normalizeProviderIdentityKey = (value: string): string => {
 export const getPlanCredentialDefaultBaseUrl = (provider: string): string | undefined => {
   const providerKey = normalizeProviderKey(provider);
   if (providerKey === 'qwen') {
-    return 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1';
+    return QWEN_LEGACY_TOKEN_PLAN_URL;
   }
   if (providerKey === 'opencode-go') return 'https://opencode.ai/zen/go/v1';
   return undefined;

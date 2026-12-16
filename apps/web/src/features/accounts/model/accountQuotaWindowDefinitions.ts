@@ -231,9 +231,15 @@ export const buildAccountQuotaUsageRanges = (
       toMs: currentEnd,
     });
   }
+  let previousStart = definition.cycleStartMs - durationMs;
+  if (definition.key.startsWith('qwencloud-account:') && definition.windowMode === 'calendar') {
+    const local = new Date(definition.cycleStartMs + 8 * 3600000);
+    local.setUTCMonth(local.getUTCMonth() - 1);
+    previousStart = local.getTime() - 8 * 3600000;
+  }
   ranges.push({
     period: 'previous',
-    fromMs: definition.cycleStartMs - durationMs,
+    fromMs: previousStart,
     toMs: definition.cycleStartMs,
   });
   return ranges.filter(isValidUsageRange);

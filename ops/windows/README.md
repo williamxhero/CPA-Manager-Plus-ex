@@ -17,9 +17,15 @@ Specification: [#52](https://github.com/williamxhero/CPA-Manager-Plus-ex/issues/
 
 Double-click `deploy-cpamp.cmd` for default parameters (it pauses to keep the result visible). It does not auto-elevate: an unelevated real deployment aborts with clear instructions. Right-click the `.cmd` and select **Run as Administrator** when ready. For Task Scheduler, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<absolute-path>\deploy-cpamp.ps1" ...`, with highest privileges and the appropriate explicit paths.
 
-For Qwen quota renewal, run `.\ops\windows\install-qwen-console-login-tasks.ps1` from the Windows account that owns the existing `QwenQuotaRefresh` task. The on-demand tasks open official CLI authorization in that account's desktop session and start the normal cache refresh after authorization succeeds. The Manager service has permission to run the tasks.
+### Qwen Token Plan
 
-For QwenCloud Token Plan quota, run `.\ops\windows\install-qwencloud-login-task.ps1` from the Windows account that will authorize QwenCloud. The installer requires Node.js 20 or newer and installs the official `@qianwenai/qianwen-cli` under the workspace's `.runtime\qianwen-cli`. The Manager service can start the `CPA-QwenCloudLogin` task while this Windows user is signed in. The task opens browser authorization if the CLI requires sign-in and writes account-level quota readings to `runtime\CPA-Manager-Plus\data\qwencloud-account.json`. The official CLI manages its own credentials. The cache contains status, observation time, and quota windows without API keys, account identifiers, or per-credential quota.
+Use `quota-source: manager` for Qwen Token Plan. New mainland credentials use `https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1`. Keep any existing Bailian keys on their original endpoint. The Qwen account reading is for display and cannot establish ownership of an individual API key.
+
+When migrating a Windows installation, verify a successful QwenCloud read first. If no active credential needs Bailian quota, disable the legacy `QwenQuotaRefresh`, `CPA-QwenConsoleLogin-Domestic` and `CPA-QwenConsoleLogin-International` tasks. Remove the old quota command, arguments, timeout and quota enrollment from the plugin settings. Keep the original CLI profile intact.
+
+For QwenCloud Token Plan quota, run `.\ops\windows\install-qwencloud-login-task.ps1` from the Windows account that will authorize QwenCloud. The installer requires Node.js 20 or newer and installs the official `@qianwenai/qianwen-cli` under `.runtime\qianwen-cli`. Both tasks run in that same Windows user's session. `CPA-QwenCloudLogin` handles manual requests and can open browser authorization. `CPA-QwenCloudRefresh` handles silent requests from the Manager scheduler on the configured quota refresh interval. A manual request takes priority when the two overlap.
+
+The tasks write the latest status to `runtime\CPA-Manager-Plus\data\qwencloud-account.json` and retain the last successful quota reading in `qwencloud-account-last-success.json`. When the CLI confirms an account switch, the previous account's reading stops appearing in the panel. The official CLI manages credentials in its own profile.
 
 A rehearsal-only example, using an **operator-created isolated installation**, not a live service:
 

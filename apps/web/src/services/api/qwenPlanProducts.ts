@@ -11,8 +11,12 @@ export type QwenProduct = (typeof QWEN_PRODUCTS)[number];
 export const isQwenProduct = (value: unknown): value is QwenProduct =>
   typeof value === 'string' && (QWEN_PRODUCTS as readonly string[]).includes(value);
 
-/** Official Token Plan endpoint in Beijing; the documented default for that plan. */
+/** Qwen China endpoint for new Token Plan credentials. */
 export const QWEN_TOKEN_PLAN_URL =
+  'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1';
+
+/** Historical fallback for existing Qwen credentials without a saved endpoint. */
+export const QWEN_LEGACY_TOKEN_PLAN_URL =
   'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1';
 
 /** Official Coding Plan endpoints, China first, then international. */
@@ -21,8 +25,11 @@ export const QWEN_CODING_PLAN_URLS = [
   'https://coding-intl.dashscope.aliyuncs.com/v1',
 ] as const;
 
-// Any region of the official Token Plan service.
-const TOKEN_PLAN_HOST = /^token-plan(\.[a-z0-9-]+)*\.maas\.aliyuncs\.com$/;
+const BAILIAN_TOKEN_PLAN_HOST = /^token-plan(\.[a-z0-9-]+)*\.maas\.aliyuncs\.com$/;
+const QWEN_TOKEN_PLAN_HOSTS: ReadonlySet<string> = new Set([
+  new URL(QWEN_TOKEN_PLAN_URL).hostname,
+  'token-plan.maas.qwencloudapi.com',
+]);
 const CODING_PLAN_HOSTS: ReadonlySet<string> = new Set([
   'coding.dashscope.aliyuncs.com',
   'coding-intl.dashscope.aliyuncs.com',
@@ -45,7 +52,9 @@ export const classifyQwenPlanEndpoint = (value: string): QwenProduct | 'unknown'
   const host = readHostname(value);
   if (!host) return 'unknown';
   if (CODING_PLAN_HOSTS.has(host)) return 'coding-plan';
-  return TOKEN_PLAN_HOST.test(host) ? 'token-plan' : 'unknown';
+  return QWEN_TOKEN_PLAN_HOSTS.has(host.replace(/\.$/, '')) || BAILIAN_TOKEN_PLAN_HOST.test(host)
+    ? 'token-plan'
+    : 'unknown';
 };
 
 /**

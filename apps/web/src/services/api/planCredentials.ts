@@ -6,8 +6,12 @@ import {
   type AuthFileStatusTarget,
 } from './authFiles';
 import { sha256RawTextHex } from '@/utils/apiKeyHash';
-import { readQwenPlanEndpointIssue } from './qwenPlanProducts';
-import { QWEN_TOKEN_PLAN_URL, isQwenProduct } from './qwenPlanProducts';
+import {
+  QWEN_LEGACY_TOKEN_PLAN_URL,
+  QWEN_TOKEN_PLAN_URL,
+  isQwenProduct,
+  readQwenPlanEndpointIssue,
+} from './qwenPlanProducts';
 import {
   readAuthFileStatusAuthIndex,
   readAuthFileStatusProvider,
@@ -15,7 +19,7 @@ import {
 } from '@/utils/authFileStatusMutation';
 
 export const PLAN_CREDENTIAL_DEFAULT_URLS: Readonly<Record<string, string>> = {
-  qwen: QWEN_TOKEN_PLAN_URL,
+  qwen: QWEN_LEGACY_TOKEN_PLAN_URL,
   'opencode-go': 'https://opencode.ai/zen/go/v1',
 };
 
@@ -324,7 +328,9 @@ export const planCredentialsApi = {
     if (provider === 'qwen' && !isQwenProduct(product))
       throw new Error('Select Token Plan or Coding Plan');
     const key = fields.api_key?.trim() || '';
-    const baseURL = normalizeURL(fields.base_url?.trim() || PLAN_CREDENTIAL_DEFAULT_URLS[provider]);
+    const defaultURL =
+      provider === 'qwen' ? QWEN_TOKEN_PLAN_URL : PLAN_CREDENTIAL_DEFAULT_URLS[provider];
+    const baseURL = normalizeURL(fields.base_url?.trim() || defaultURL);
     if (!key || /[\r\n\0]/.test(key))
       throw new Error('API Key is required and must not contain control characters');
     const url = new URL(baseURL);

@@ -104,4 +104,26 @@ func TestCloudLoginAndAccountStatus(t *testing.T) {
 	if body := call(); !strings.Contains(body, "317") || strings.Contains(body, "omit") {
 		t.Fatal(body)
 	}
+	primary := filepath.Join(cfg.DataDir, "qwencloud-account.json")
+	last := filepath.Join(cfg.DataDir, "qwencloud-account-last-success.json")
+	if err := os.Rename(primary, last); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"pending", "error", "no_plan"} {
+		if err := os.WriteFile(primary, []byte(`{"schemaVersion":1,"source":"qianwen_cli","scope":"account","status":"`+state+`","observedAtMs":4200000000001,"windows":[{"remaining":999}]}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		body := call()
+		if strings.Contains(body, "317") != (state != "no_plan") || strings.Contains(body, "999") || strings.Contains(body, "omit") {
+			t.Fatal(body)
+		}
+	}
+
+	if err := os.WriteFile(primary, []byte(`{"schemaVersion":1,"source":"qianwen_cli","scope":"account","status":"pending","cacheGeneration":"new-profile","observedAtMs":4200000000002}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if body := call(); strings.Contains(body, "317") || strings.Contains(body, "new-profile") {
+		t.Fatal(body)
+	}
+
 }

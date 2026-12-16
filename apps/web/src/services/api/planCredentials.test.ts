@@ -49,6 +49,62 @@ beforeEach(() => {
 });
 
 describe('plan credential runtime activation', () => {
+  it.each([
+    ['blank', '', 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1'],
+    ['explicit Bailian', baseURL, baseURL],
+  ])('writes the correct endpoint for a %s Token Plan enrollment', async (_kind, input, endpoint) => {
+    const enrolledId = `qwen-key-${sha256RawTextHex(`${key}\0${endpoint}`)}`;
+    const enrolledName = `${enrolledId}.json`;
+    const enrolled = {
+      type: 'qwen',
+      id: enrolledId,
+      api_key: key,
+      base_url: endpoint,
+      product: 'token-plan',
+      label: 'Synthetic alias',
+      disabled: false,
+    };
+    mocks.get.mockResolvedValueOnce({ files: [] }).mockResolvedValue({
+      files: [{ ...runtime, name: enrolledName, id: enrolledId }],
+    });
+    mocks.getRaw
+      .mockRejectedValueOnce(Object.assign(new Error('not found'), { status: 404 }))
+      .mockResolvedValue({ data: new Blob([JSON.stringify(enrolled)]) });
+    mocks.post.mockResolvedValue({ status: 'ok' });
+    mocks.patch.mockResolvedValue({ status: 'ok' });
+
+    await expect(
+      oauthApi.submitPluginCredential(
+        'cpa-credential-qwen',
+        '/v0/management/plugins/cpa-credential-qwen/credentials',
+        { api_key: key, base_url: input, name: 'Synthetic alias', product: 'token-plan' },
+        scope
+      )
+    ).resolves.toMatchObject({ ok: true, id: enrolledId });
+    expect(mocks.post).toHaveBeenCalledWith(
+      `/auth-files?name=${enrolledName}`,
+      enrolled,
+      expect.anything()
+    );
+  });
+
+  it('preserves the implicit Bailian endpoint when editing a historical Qwen credential', async () => {
+    const before = { type: 'qwen', api_key: key, disabled: false, label: 'Before' };
+    const after = { ...before, label: 'After' };
+    mocks.getRaw
+      .mockResolvedValueOnce({ data: new Blob([JSON.stringify(before)]) })
+      .mockResolvedValue({ data: new Blob([JSON.stringify(after)]) });
+    mocks.get.mockResolvedValue({ files: [runtime] });
+    mocks.patch.mockResolvedValue({ status: 'ok' });
+
+    await planCredentialsApi.update({ name, provider: 'qwen' }, { label: 'After' }, scope);
+    expect(mocks.patch).toHaveBeenCalledWith(
+      '/auth-files/fields',
+      { name, label: 'After', disabled: false },
+      expect.anything()
+    );
+  });
+
   it('rejects an unknown Qwen product before writing any credential file', async () => {
     await expect(
       oauthApi.submitPluginCredential(

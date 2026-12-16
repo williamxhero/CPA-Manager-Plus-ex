@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"runtime"
 	"time"
 )
 
@@ -176,6 +177,9 @@ func (s *Service) schedule(parent context.Context) {
 		}
 	}
 	s.scheduleQuotaRechecks(ctx, inv, now)
+	if runtime.GOOS == "windows" {
+		s.scheduleCloudAccount(ctx, inv, now, interval, startCloudAccountRefresh)
+	}
 	_ = s.Store.SaveFullRefreshDue(ctx, key+":checked", now)
 }
 

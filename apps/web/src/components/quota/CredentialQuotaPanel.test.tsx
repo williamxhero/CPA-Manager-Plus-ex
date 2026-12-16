@@ -1,6 +1,7 @@
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
-import { cloudDisplayWindows } from './QwenCloudAccount';
+import { buildAccountQuotaUsageRanges, buildAccountQuotaWindowDefinitions } from '@/features/accounts/model/accountQuotaWindowDefinitions';
+import { cloudDisplayWindows, QwenCloudAccount } from './QwenCloudAccount';
 import type { TFunction } from 'i18next';
 import { CredentialQuotaPanel } from './CredentialQuotaPanel';
 
@@ -312,7 +313,7 @@ it('reads persisted windows without querying or downloading credentials', async 
   await act(async () => renderer.unmount());
 });
 
-it.each(['qwen-coding-plan-cli', 'qwen-token-plan-cli'])('localizes %s login failures', async (protocol) => {
+it.each(['qwen-coding-plan-cli', 'qwen-token-plan-cli'])('shows %s login failures and waits for the sign-in button', async (protocol) => {
   const failed = (errorCode: string) => ({
     ...status(),
     protocol,
@@ -322,7 +323,9 @@ it.each(['qwen-coding-plan-cli', 'qwen-token-plan-cli'])('localizes %s login fai
     attempt: { queryId: 'failed', queryStatus: 'auth_error', errorCode, observedAtMs: 1 },
   });
   let answer = failed('not_logged_in');
-  const request = vi.fn(async () => json(answer));
+  const request = vi.fn(async (_url: string, init?: RequestInit) =>
+    json(init?.method === 'POST' ? { started: true } : answer)
+  );
   vi.stubGlobal('fetch', request);
   let renderer!: ReactTestRenderer;
   await act(async () => {
@@ -332,7 +335,25 @@ it.each(['qwen-coding-plan-cli', 'qwen-token-plan-cli'])('localizes %s login fai
   });
   expect(JSON.stringify(renderer.toJSON())).toContain('Qwen console is not logged in');
   expect(JSON.stringify(renderer.toJSON())).toContain('Sign in');
-  expect(request).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    renderer.update(
+      <CredentialQuotaPanel base="http://manager" managementKey="test" authIndex="a" revision={1} />
+    );
+  });
+  const statusUrl = 'http://manager/usage-service/credential-quota?authIndex=a';
+  expect(request.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+    [statusUrl, 'GET'],
+    [statusUrl, 'GET'],
+  ]);
+  const signIn = renderer.root.find(
+    (node) => node.type === 'button' && node.findAllByProps({ children: 'Sign in' }).length === 1
+  );
+  await act(async () => signIn.props.onClick());
+  expect(request).toHaveBeenLastCalledWith(
+    'http://manager/usage-service/qwen-console-login',
+    expect.objectContaining({ method: 'POST' })
+  );
+  expect(JSON.stringify(renderer.toJSON())).toContain('accounts.qwen_console_login_started');
   // A code outside the selected-source vocabulary invents no copy: the panel
   // keeps printing the raw producer reason it always printed.
   answer = failed('QUOTA_AUTH_ERROR');
@@ -405,4 +426,46 @@ it('keeps depleted account windows and never invents a percentage without a tota
   ]}, ((key:string) => key) as TFunction);
   expect(windows.map(w => w.remainingPercent)).toEqual([0,75]);
   expect(windows[0].resetAtMs).toBe(Date.parse('2026-12-17T16:00:00Z'));
+});
+
+it('uses QwenCloud subscription months of unequal lengths for per-key usage', () => {
+  const now = Date.parse('2026-12-15T08:00:00Z');
+  const windows = cloudDisplayWindows({status:'success', observedAtMs:now, windows:[
+    {edition:'individual', name:'Monthly', unit:'percent', remaining:63.66, resetAt:'2026-12-17T16:00:00Z'},
+  ]}, ((key:string) => key) as TFunction);
+  expect(windows[0].label).toBe('accounts.qwencloud_Monthly');
+  const [definition] = buildAccountQuotaWindowDefinitions(windows, now);
+  expect(buildAccountQuotaUsageRanges(definition, now)).toEqual([
+    {period:'current', fromMs:Date.parse('2026-11-17T16:00:00Z'), toMs:now},
+    {period:'previous', fromMs:Date.parse('2026-10-17T16:00:00Z'), toMs:Date.parse('2026-11-17T16:00:00Z')},
+  ]);
+  expect(definition.quotaProgressObservedAtMs).toBeNull();
+});
+
+it('retains a successful reading during manual refresh and replaces it after polling', async () => {
+  vi.useFakeTimers();
+  const success = (remaining:number) => ({status:'success', observedAtMs:Date.now(),
+    windows:[{edition:'individual',name:'Monthly',unit:'percent',remaining}]});
+  let reads = 0;
+  vi.stubGlobal('fetch', async (_url:string, init:RequestInit) => {
+    if (init.method === 'POST') return json({started:true});
+    reads++;
+    if (reads === 1) return json(success(71));
+    if (reads === 2) return json({status:'pending',lastSuccess:success(71)});
+    return json(success(53));
+  });
+  let renderer!:ReactTestRenderer;
+  try {
+    await act(async () => {renderer=create(<QwenCloudAccount base="http://manager" managementKey="test" />);});
+    const width = () => renderer.root.findByProps({'data-quota-progress':'shared'}).find(node=>!!node.props.style?.width).props.style.width;
+    expect(width()).toBe('71%');
+    await act(async () => {renderer.root.findByType('button').props.onClick();});
+    expect(reads).toBe(2);
+    expect(width()).toBe('71%');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    expect(width()).toBe('53%');
+  } finally {
+    await act(async () => renderer?.unmount());
+    vi.useRealTimers();
+  }
 });

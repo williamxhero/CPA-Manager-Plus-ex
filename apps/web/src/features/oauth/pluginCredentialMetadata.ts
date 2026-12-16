@@ -1,5 +1,5 @@
 import { getPluginCredentialSubmitPath } from '@/services/api/oauth';
-import { QWEN_PRODUCTS, type QwenProduct } from '@/services/api/qwenPlanProducts';
+import { QWEN_PRODUCTS, QWEN_TOKEN_PLAN_URL, type QwenProduct } from '@/services/api/qwenPlanProducts';
 import { isRecord } from '@/utils/helpers';
 
 export interface PluginCredentialFieldOption {
@@ -69,7 +69,7 @@ export const getPluginCredentialFormFallback = (
   pluginId: string
 ): PluginCredentialFormDefinition | undefined => {
   const baseURLs: Record<string, string> = {
-    'cpa-credential-qwen': 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+    'cpa-credential-qwen': QWEN_TOKEN_PLAN_URL,
     'cpa-credential-opencode': 'https://opencode.ai/zen/go/v1',
   };
   if (!Object.prototype.hasOwnProperty.call(baseURLs, pluginId)) return undefined;
@@ -115,8 +115,8 @@ export const QWEN_PRODUCT_FIELD: PluginCredentialField = {
 
 /**
  * Qwen always carries the product field, even when an older host advertises only
- * base_url/api_key/name. The Manager owns this field, so the canonical form
- * replaces any host-provided variant instead of obeying it.
+ * base_url/api_key/name. The Manager owns the product field and the default
+ * endpoint for newly enrolled Qwen credentials.
  */
 export const withPlanCredentialProduct = (
   pluginId: string,
@@ -127,7 +127,13 @@ export const withPlanCredentialProduct = (
     : {
         ...definition,
         fields: [
-          ...definition.fields.filter((field) => field.name !== 'product'),
+          ...definition.fields
+            .filter((field) => field.name !== 'product')
+            .map((field) =>
+              field.name === 'base_url'
+                ? { ...field, placeholder: QWEN_TOKEN_PLAN_URL, defaultValue: QWEN_TOKEN_PLAN_URL }
+                : field
+            ),
           QWEN_PRODUCT_FIELD,
         ],
       };

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { rename, unlink, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -18,6 +18,7 @@ const seats = new Map([
   ["pro", "Pro seats"],
   ["max", "Max seats"],
 ]);
+const knownEdition = edition => ["active", "not_subscribed"].includes(edition?.status);
 
 function readNumber(value) {
   if (typeof value === "string" && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) {
@@ -61,7 +62,7 @@ export function readTokenPlan(result) {
   if (individual?.status === "not_subscribed" && team?.status === "not_subscribed") {
     return { status: "no_plan", windows: [] };
   }
-  if (individual?.status !== "active" && team?.status !== "active") {
+  if (!knownEdition(individual) || !knownEdition(team)) {
     return { status: "error", windows: [] };
   }
   const windows = [];
@@ -89,15 +90,13 @@ export function readTokenPlan(result) {
   return { status: "success", windows };
 }
 
-async function store(cachePath, status, windows = []) {
-  const data = {
-    schemaVersion: 1,
-    source: "qianwen_cli",
-    scope: "account",
-    status,
-    observedAtMs: Date.now(),
-    windows,
-  };
+async function removeFile(path) {
+  await unlink(path).catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+}
+
+async function store(cachePath, data) {
   const pending = `${cachePath}.${randomUUID()}.tmp`;
   try {
     await writeFile(pending, JSON.stringify(data) + "\n", { flag: "wx" });
@@ -111,26 +110,31 @@ async function store(cachePath, status, windows = []) {
       }
     }
   } finally {
-    await unlink(pending).catch(error => {
-      if (error.code !== "ENOENT") throw error;
-    });
+    await removeFile(pending);
   }
 }
 
-async function cliJSON(cliPath, args, timeout = 60_000) {
+async function cliJSON(cliPath, args, timeout = 60_000, signal) {
+  signal?.throwIfAborted();
   const env = { ...process.env };
   // Keep this integrated flow on the official CLI's account login.
   delete env.QIANWEN_API_KEY;
   delete env.DASHSCOPE_API_KEY;
   const command = run(process.execPath, ["--dns-result-order=ipv4first", cliPath, ...args, "--format", "json"], {
     env,
+    signal,
     timeout,
     windowsHide: true,
     maxBuffer: 4 * 1024 * 1024,
   });
   command.child.stdin.end();
-  const { stdout } = await command;
-  return JSON.parse(stdout);
+  const closed = new Promise(resolveClose => command.child.once("close", resolveClose));
+  try {
+    const { stdout } = await command;
+    return JSON.parse(stdout);
+  } finally {
+    await closed;
+  }
 }
 
 function cliErrorCode(error) {
@@ -141,9 +145,9 @@ function cliErrorCode(error) {
   }
 }
 
-async function queryEdition(cliPath, edition) {
+async function queryEdition(cliPath, edition, signal) {
   try {
-    return await cliJSON(cliPath, ["subscription", "tokenplan", "status", "--edition", edition], 105_000);
+    return await cliJSON(cliPath, ["subscription", "tokenplan", "status", "--edition", edition], 105_000, signal);
   } catch (error) {
     const code = cliErrorCode(error);
     if (!error.killed && code !== "NETWORK_ERROR" && code !== "TOKENPLAN_STATUS_UNAVAILABLE") {
@@ -157,12 +161,11 @@ async function queryEdition(cliPath, edition) {
   }
 }
 
-async function queryTokenPlan(cliPath) {
-  const first = await queryEdition(cliPath, "all") ?? {};
-  if (readTokenPlan(first).status !== "error") return first;
-  const unresolved = ["individual", "team"].filter(edition =>
-    first[edition]?.status !== "not_subscribed");
-  const attempts = await Promise.allSettled(unresolved.map(edition => queryEdition(cliPath, edition)));
+async function queryTokenPlan(cliPath, signal) {
+  const first = await queryEdition(cliPath, "all", signal) ?? {};
+  const unresolved = ["individual", "team"].filter(edition => !knownEdition(first[edition]));
+  if (!unresolved.length) return first;
+  const attempts = await Promise.allSettled(unresolved.map(edition => queryEdition(cliPath, edition, signal)));
   for (const [index, attempt] of attempts.entries()) {
     const edition = unresolved[index];
     if (attempt.status === "fulfilled" && attempt.value?.[edition]) {
@@ -204,49 +207,143 @@ function requiresLogin(error) {
   return ["AUTH_REQUIRED", "CS_DATA_AUTH_REQUIRED"].includes(cliErrorCode(error));
 }
 
-// Login is interactive and must run at most once per manual refresh, including
-// when the session expires between checking auth and reading the subscription.
+// A supplied authorization callback permits one interactive login per attempt.
 export async function queryWithLogin(check, authorize, query) {
   try {
     const auth = await check();
     if (typeof auth.authenticated !== "boolean") throw new Error("Unknown authentication status.");
-    if (auth.authenticated) return await query();
+    if (auth.authenticated) return await query(auth);
   } catch (error) {
     if (!requiresLogin(error)) throw error;
   }
-  if (!(await authorize())) return null;
-  return query();
+  if (!authorize || !(await authorize())) return null;
+  const auth = await check();
+  if (auth.authenticated !== true) return null;
+  return query(auth);
 }
 
-async function refresh(cliPath, cachePath) {
-  await store(cachePath, "pending");
+function accountFingerprint(auth) {
+  const id = auth.user?.aliyunId;
+  if (typeof id === "string" && id.trim()) {
+    return createHash("sha256").update("CPA QwenCloud account\0").update(id.trim()).digest("hex");
+  }
+}
+
+async function load(path) {
   try {
-    const result = await queryWithLogin(
-      () => cliJSON(cliPath, ["auth", "status"]),
-      async () => {
-        await store(cachePath, "login_required");
-        if (!(await login(cliPath))) return false;
-        await store(cachePath, "pending");
-        return true;
-      },
-      () => queryTokenPlan(cliPath)
-    );
-    if (result === null) return;
-    const { status, windows } = readTokenPlan(result);
-    await store(cachePath, status, windows);
-    if (status === "error") process.exitCode = 1;
+    return JSON.parse(await readFile(path, "utf8"));
   } catch (error) {
-    if (requiresLogin(error)) {
-      await store(cachePath, "login_required");
-    } else {
-      await store(cachePath, "error");
-      process.exitCode = 1;
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+  }
+}
+
+export async function refreshAccount(cachePath, { check, authorize, query, signal }) {
+  const stem = cachePath.slice(0, cachePath.length - extname(cachePath).length);
+  const lastSuccessPath = `${stem}-last-success.json`;
+  const ownerPath = `${stem}-owner.json`;
+  let owner = await load(ownerPath);
+  const previous = await load(cachePath);
+  const retainPrevious = previous?.schemaVersion === 1 && previous.source === "qianwen_cli" &&
+    previous.scope === "account" && previous.status === "success" &&
+    previous.cacheGeneration === owner?.generation && previous.observedAtMs > 0 &&
+    Array.isArray(previous.windows) && previous.windows.length > 0;
+  if (retainPrevious) await store(lastSuccessPath, previous);
+  const writeStatus = async (status, windows = []) => {
+    const data = {
+      schemaVersion: 1,
+      source: "qianwen_cli",
+      scope: "account",
+      status,
+      observedAtMs: Date.now(),
+      windows,
+      cacheGeneration: owner?.generation,
+    };
+    await store(cachePath, data);
+    if (status === "success" && windows.length > 0) await store(lastSuccessPath, data);
+    if (status === "no_plan") await removeFile(lastSuccessPath);
+  };
+  const bind = async fingerprint => {
+    owner = { fingerprint, generation: randomUUID() };
+    await writeStatus("pending");
+    await store(ownerPath, owner);
+    await removeFile(lastSuccessPath);
+  };
+  try {
+    signal?.throwIfAborted();
+    await writeStatus("pending");
+    let verified;
+    const result = await queryWithLogin(
+      check,
+      authorize && (async () => {
+        await writeStatus("login_required");
+        return authorize();
+      }),
+      async auth => {
+        const fingerprint = accountFingerprint(auth);
+        signal?.throwIfAborted();
+        if (!fingerprint) {
+          await bind(null);
+          throw new Error("Unknown QwenCloud account.");
+        }
+        if (owner && owner.fingerprint !== fingerprint) await bind(fingerprint);
+        if (authorize) await writeStatus("pending");
+        const reading = await query();
+        const current = await check();
+        if (current.authenticated !== true) return null;
+        const currentFingerprint = accountFingerprint(current);
+        if (currentFingerprint !== fingerprint) {
+          await bind(currentFingerprint ?? null);
+          throw new Error("QwenCloud account changed during refresh.");
+        }
+        verified = fingerprint;
+        return reading;
+      }
+    );
+    signal?.throwIfAborted();
+    if (result === null) {
+      await writeStatus("login_required");
+      return 0;
     }
+    const { status, windows } = readTokenPlan(result);
+    if (status === "success" && windows.length === 0) {
+      await writeStatus("error");
+      return 1;
+    }
+    if (!owner && (status === "success" || status === "no_plan")) {
+      owner = { fingerprint: verified, generation: randomUUID() };
+      await store(ownerPath, owner);
+    }
+    await writeStatus(status, windows);
+    return status === "error" ? 1 : 0;
+  } catch (error) {
+    if (signal?.aborted) return 0;
+    if (requiresLogin(error)) {
+      await writeStatus("login_required");
+      return 0;
+    }
+    await writeStatus("error");
+    return 1;
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const [, , cliPath, cachePath] = process.argv;
+  const [, , cliPath, cachePath, mode = "manual"] = process.argv;
+  const priority = new AbortController();
+  if (mode === "silent") {
+    process.stdin.once("end", () => priority.abort());
+    process.stdin.resume();
+  }
   // Keep CLI output, including the browser verification URL, out of task logs.
-  await refresh(cliPath, cachePath).catch(() => { process.exitCode = 1; });
+  try {
+    process.exitCode = await refreshAccount(cachePath, {
+      check: () => cliJSON(cliPath, ["auth", "status"], 60_000, priority.signal),
+      authorize: mode === "manual" ? () => login(cliPath) : undefined,
+      query: () => queryTokenPlan(cliPath, priority.signal),
+      signal: priority.signal,
+    });
+  } catch {
+    process.exitCode = 1;
+  } finally {
+    if (mode === "silent") process.stdin.destroy();
+  }
 }

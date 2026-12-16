@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import type { AccountQuotaDisplayWindow } from '@/features/accounts/model/accountQuotaDisplayWindows';
 import { QuotaWindowCard } from '@/features/accounts/components/QuotaWindowCard';
 import styles from '@/features/accounts/AccountsPage.module.scss';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { startQwenConsoleLogin } from '@/services/api/credentialQuota';
@@ -22,25 +22,105 @@ interface AccountQuota {
   }>;
 }
 
+type CloudRead = AccountQuota & { lastSuccess?: AccountQuota | null };
+
+function usableSnapshot(value?: AccountQuota | null) {
+  if (
+    value?.status !== 'success' ||
+    !Number.isSafeInteger(value.observedAtMs) ||
+    !Array.isArray(value.windows) ||
+    !value.windows.length
+  )
+    return undefined;
+  const now = Date.now();
+  if (value.observedAtMs! > now + 60_000 || now - value.observedAtMs! > 24 * 3600_000)
+    return undefined;
+  const windows = value.windows.filter(
+    (w) =>
+      w &&
+      typeof w.name === 'string' &&
+      typeof w.edition === 'string' &&
+      (!w.resetAt || Date.parse(w.resetAt) > now)
+  );
+  return windows.length
+    ? { status: 'success' as const, observedAtMs: value.observedAtMs, windows }
+    : undefined;
+}
+
+function readSnapshot(key: string) {
+  if (!key) return undefined;
+  try {
+    return usableSnapshot(JSON.parse(localStorage.getItem(key) ?? 'null'));
+  } catch {
+    return undefined;
+  }
+}
+
 export function useQwenCloudAccount({
   base,
   managementKey,
   revision,
+  cacheScope,
 }: {
   base: string;
   managementKey: string;
   revision?: number | string;
+  cacheScope?: string;
 }) {
-  const [resultView, setResultView] = useState<{
+  const key = cacheScope ? 'cpa.accounts.qwencloud.v1.' + cacheScope : '';
+  const cached = useMemo(() => readSnapshot(key), [key]);
+  const [view, setView] = useState<{
     base: string;
     managementKey: string;
-    data: AccountQuota;
+    key: string;
+    data: CloudRead;
   }>();
-  const quota =
-    resultView?.base === base && resultView.managementKey === managementKey
-      ? resultView.data
+  const current =
+    view?.base === base && view.managementKey === managementKey && view.key === key
+      ? view.data
       : undefined;
-  const setQuota = (data: AccountQuota) => setResultView({ base, managementKey, data });
+  const snapshot = useMemo(() => {
+    if (!current) return cached;
+    if (current.status === 'success') return current;
+    if (current.status === 'no_plan') return undefined;
+    return usableSnapshot(current.lastSuccess);
+  }, [cached, current]);
+  const quota = snapshot ?? current;
+  const setQuota = (data: CloudRead) => {
+    const saved = usableSnapshot(data.status === 'success' ? data : data.lastSuccess);
+    if (key) {
+      try {
+        if (saved) localStorage.setItem(key, JSON.stringify(saved));
+        else if (
+          data.status === 'no_plan' ||
+          data.status === 'success' ||
+          data.lastSuccess === null
+        )
+          localStorage.removeItem(key);
+      } catch {
+        /* In-memory read remains available when storage is disabled. */
+      }
+    }
+    setView((previous) => {
+      const prior =
+        previous?.key === key && previous.managementKey === managementKey && previous.base === base
+          ? previous.data
+          : undefined;
+      const fallback = prior?.status === 'success' ? prior : prior ? prior.lastSuccess : cached;
+      return {
+        base,
+        managementKey,
+        key,
+        data:
+          data.status === 'success' || data.status === 'no_plan'
+            ? data
+            : {
+                ...data,
+                lastSuccess: data.lastSuccess === undefined ? fallback : data.lastSuccess,
+              },
+      };
+    });
+  };
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -60,7 +140,7 @@ export function useQwenCloudAccount({
           }
         );
         if (!res.ok) throw new Error();
-        const data: AccountQuota = await res.json();
+        const data: CloudRead = await res.json();
         if (abort.signal.aborted) return;
         setQuota(data);
         if (data.status === 'pending' || data.status === 'login_required') {
@@ -76,7 +156,7 @@ export function useQwenCloudAccount({
       abort.abort();
       clearTimeout(timer);
     };
-  }, [base, managementKey, revision, attempt]);
+  }, [base, managementKey, revision, attempt, key]);
   const refresh = async () => {
     setBusy(true);
     const result = await startQwenConsoleLogin(base, managementKey, undefined, 'qwencloud').catch(
@@ -88,7 +168,7 @@ export function useQwenCloudAccount({
     } else setQuota({ status: 'error' });
     setBusy(false);
   };
-  return { quota, busy, refresh };
+  return { quota, busy, refresh, refreshStatus: current?.status };
 }
 
 export function QwenCloudAccount(props: Parameters<typeof useQwenCloudAccount>[0]) {
@@ -102,6 +182,42 @@ function verifiedLabel(quota: AccountQuota) {
   return age >= 0 && age < 15 * 60_000
     ? 'accounts.qwencloud_verified'
     : 'accounts.qwencloud_snapshot';
+}
+
+export function cloudPlanLabel(quota: AccountQuota | undefined, t: TFunction) {
+  if (quota?.status !== 'success') return null;
+  const editions = new Set(quota.windows?.map((w) => w.edition));
+  return (
+    [...editions]
+      .map((edition) => t('accounts.qwencloud_' + edition, { defaultValue: edition }))
+      .join(' / ') || null
+  );
+}
+
+// The domestic CLI reports midnight UTC+8 on the subscription anniversary.
+// End-of-month dates can be clipped, so leave ambiguous periods unmeasured.
+function subscriptionMonth(reset: number, observed?: number) {
+  const offset = 8 * 3600000;
+  const local = new Date(reset + offset);
+  if (
+    !observed ||
+    !Number.isFinite(reset) ||
+    local.getUTCDate() > 27 ||
+    local.getTime() % 86400000 !== 0
+  )
+    return {};
+  local.setUTCMonth(local.getUTCMonth() - 1);
+  const start = local.getTime() - offset;
+  if (observed < start || observed >= reset) return {};
+  return {
+    windowMode: 'calendar' as const,
+    cycleStartMs: start,
+    cycleEndMs: reset,
+    limitWindowSeconds: (reset - start) / 1000,
+    fromMs: start,
+    toMs: reset,
+    modelScope: { kind: 'all' as const, complete: true },
+  };
 }
 
 // Display only: these windows describe the CLI account, never credential health or routing.
@@ -121,7 +237,7 @@ export function cloudDisplayWindows(
     return [
       {
         key: `qwencloud-account:${w.edition}:${w.name}:${i}`,
-        label: `${t('accounts.qwencloud_' + w.edition, { defaultValue: w.edition })} · ${label}`,
+        label,
         kind:
           w.name === 'Monthly'
             ? 'monthly'
@@ -139,6 +255,9 @@ export function cloudDisplayWindows(
         limitWindowSeconds: null,
         fromMs: null,
         toMs: null,
+        ...(w.name === 'Monthly' && w.edition === 'individual'
+          ? subscriptionMonth(reset, quota.observedAtMs)
+          : {}),
       },
     ];
   });
@@ -173,7 +292,17 @@ export function QwenCloudSummary({ quota, compact }: { quota?: AccountQuota; com
   );
 }
 
-export function QwenCloudDetails({ quota, busy, refresh }: ReturnType<typeof useQwenCloudAccount>) {
+export function QwenCloudDetails({
+  quota,
+  refreshStatus,
+  busy,
+  refresh,
+  usage,
+}: ReturnType<typeof useQwenCloudAccount> & {
+  usage?: (
+    window: AccountQuotaDisplayWindow
+  ) => import('@/features/accounts/model/accountQuotaWindowUsagePresentation').AccountQuotaWindowUsagePresentation;
+}) {
   const { t, i18n } = useTranslation();
   const windows = cloudDisplayWindows(quota, t);
   return (
@@ -184,11 +313,16 @@ export function QwenCloudDetails({ quota, busy, refresh }: ReturnType<typeof use
     >
       <h3>{t('accounts.qwencloud_title')}</h3>
       <p>
-        {quota?.status === 'success' && <strong>{t(verifiedLabel(quota))} · </strong>}
+        {quota?.status === 'success' && (
+          <strong>
+            {t(refreshStatus === 'success' ? verifiedLabel(quota) : 'accounts.qwencloud_snapshot')}{' '}
+            ·{' '}
+          </strong>
+        )}
         {t('accounts.qwencloud_scope')}
       </p>
-      {quota && quota.status !== 'success' && (
-        <p role="status">{t('accounts.qwencloud_' + quota.status)}</p>
+      {refreshStatus && refreshStatus !== 'success' && (
+        <p role="status">{t('accounts.qwencloud_' + refreshStatus)}</p>
       )}
       {quota?.status === 'success' && (
         <>
@@ -198,28 +332,30 @@ export function QwenCloudDetails({ quota, busy, refresh }: ReturnType<typeof use
           {!quota.windows?.length && <p>{t('accounts.qwencloud_empty')}</p>}
           {windows.length > 0 && (
             <div className={styles.quotaCardList}>
-              {windows.map((window) => (
-                <QuotaWindowCard
-                  key={window.key}
-                  mode="standard"
-                  locale={i18n.language}
-                  window={{
-                    ...window,
-                    usage: null,
-                    currentUsage: null,
-                    previousUsage: null,
-                    previousPeriod: null,
-                    forecast: null,
-                  }}
-                />
-              ))}
+              {windows.map((window) => {
+                const data = usage?.(window);
+                return (
+                  <QuotaWindowCard
+                    key={window.key}
+                    mode="standard"
+                    locale={i18n.language}
+                    window={{
+                      ...window,
+                      usage: data?.currentUsage ?? null,
+                      currentUsage: data?.currentUsage ?? null,
+                      previousUsage: data?.previousUsage ?? null,
+                      previousPeriod: data?.previousPeriod ?? null,
+                      forecast: data?.forecast ?? null,
+                    }}
+                  />
+                );
+              })}
             </div>
           )}
           {quota.windows?.map((w, i) =>
             w.unit === 'percent' &&
             windows.some((window) => window.key.endsWith(':' + i)) ? null : (
               <p key={i}>
-                {t('accounts.qwencloud_' + w.edition, { defaultValue: w.edition })} ·{' '}
                 {t('accounts.qwencloud_' + w.name, { defaultValue: w.name })}
                 {(['remaining', 'used', 'total'] as const).map(
                   (k) =>

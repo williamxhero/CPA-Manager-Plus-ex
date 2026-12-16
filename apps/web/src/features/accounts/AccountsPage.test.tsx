@@ -26728,6 +26728,13 @@ describe('AccountsPage replacement flows', () => {
 
   it.each(['table', 'grid'] as const)('shows QwenCloud account quota separately from inference health in %s', async (layout) => {
     mocks.location = { pathname: '/accounts', search: `?layout=${layout}` };
+    const cache = new Map<string,string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key:string) => cache.get(key) ?? null,
+      setItem: (key:string,value:string) => cache.set(key,value),
+      removeItem: (key:string) => cache.delete(key),
+      clear: () => cache.clear(),
+    });
     const file: AuthFileItem = {
       name: 'cloud.json', provider: 'qwen', type: 'qwen', auth_index: 'cloud-1',
       supports_quota: true, quota_provider: 'qwen',
@@ -26757,8 +26764,68 @@ describe('AccountsPage replacement flows', () => {
     expect(
       findQuotaBarByWindow(card, window.props['data-account-quota-window']).props.style.width
     ).toBe('63.69%');
-    expect(readText(card)).toContain('accounts.qwencloud_verified');
+    expect(readText(card)).toContain('accounts.qwencloud_individual');
+    expect(readText(window)).not.toContain('accounts.qwencloud_individual');
+    expect(readText(window)).not.toContain('accounts.qwencloud_verified');
+    expect(window.findByProps({'data-account-quota-usage': 'actual'})).toBeTruthy();
+    expect(window.findByProps({'data-account-quota-usage': 'forecast'})).toBeTruthy();
     expect(readText(card)).toContain('accounts.health_qwen_pending');
+    const cachedWindowKey = window.props['data-account-quota-window'];
+    await act(async () => renderer.unmount());
+    // Both backend reads are still outstanding on a hard page reload.
+    vi.stubGlobal('fetch', () => new Promise<Response>(() => {}));
+    const reopened = await renderAccountsPage();
+    const firstPaint = findAccountCardByKey(reopened, getAuthFileSelectionKey(file));
+    expect(findQuotaBarByWindow(firstPaint, cachedWindowKey).props.style.width).toBe('63.69%');
+    expect(readText(firstPaint)).not.toContain('accounts.quota_source_none');
+  });
+
+  it('only reads QwenCloud status on page load, polling, and scheduled quota refresh', async () => {
+    vi.useFakeTimers();
+    const interval = 60_000;
+    const { setRuntimeControlsForTests } = await import('@/utils/quota/runtimeControls');
+    setRuntimeControlsForTests({ quotaRefreshIntervalMs: interval, quotaFetchedAtMs: Date.now() });
+    const file: AuthFileItem = {
+      name: 'cloud.json',
+      provider: 'qwen',
+      type: 'qwen',
+      auth_index: 'cloud-1',
+      supports_quota: true,
+      quota_provider: 'qwen',
+    };
+    mocks.files = [file];
+    installCapabilitiesAdapter(async () => capabilitySummary());
+    const request = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.includes('/credential-quota?')) {
+        return Response.json({
+          statuses: [{ auth_index: 'cloud-1', reason: 'qwencloud_quota_unsupported' }],
+        });
+      }
+      if (url.includes('/qwen-console-login?')) return Response.json({ status: 'login_required' });
+      return Response.json({});
+    });
+    vi.stubGlobal('fetch', request);
+
+    const renderer = await renderAccountsPage();
+    const credentialReads = () => request.mock.calls.filter(([url]) => url.includes('/credential-quota?'));
+    const cloudCalls = () => request.mock.calls.filter(([url]) => url.includes('/qwen-console-login'));
+    expect(credentialReads()).toHaveLength(1);
+    expect(cloudCalls()).toHaveLength(1);
+    expect(readText(findAccountCardByKey(renderer, getAuthFileSelectionKey(file))))
+      .toContain('accounts.qwencloud_login_required');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    expect(cloudCalls()).toHaveLength(2);
+    expect(credentialReads()).toHaveLength(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(interval - 2500);
+    });
+    expect(credentialReads()).toHaveLength(2);
+    expect(cloudCalls().length).toBeGreaterThan(2);
+    expect(request.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true);
   });
 
   it('paints persisted OpenCode windows before host credential-quota settles', async () => {

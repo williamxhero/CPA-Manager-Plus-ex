@@ -24,6 +24,7 @@ export interface CodexMainInventory {
 }
 
 export interface CredentialQuotaReadCache {
+  cloudSources?: {base:string; indexes:string[]};
   windows: Map<string, AccountQuotaDisplayWindow[]>;
   // A complete authenticated inventory is remembered for this binding only;
   // retirement authority is never loaded from local storage.
@@ -41,6 +42,7 @@ const MAX_SCOPES = 4;
 const MAX_ENTRIES_PER_SCOPE = 512;
 
 interface StoredScope {
+  cloudSources?: CredentialQuotaReadCache["cloudSources"];
   updatedAtMs: number;
   entries: Array<[string, AccountQuotaDisplayWindow[]]>;
   resetCredits?: Array<[string, CredentialQuotaResetCreditsEvidence]>;
@@ -191,6 +193,10 @@ export const loadCredentialQuotaReadCache = (scopeKey: string): CredentialQuotaR
   };
   const scope = readStoredState().scopes[scopeKey.trim()];
   if (!scope) return result;
+  if (typeof scope.cloudSources?.base === 'string' && Array.isArray(scope.cloudSources.indexes)) {
+    result.cloudSources = {base:scope.cloudSources.base,indexes:scope.cloudSources.indexes
+      .slice(0, MAX_ENTRIES_PER_SCOPE).map(readString).filter(Boolean)};
+  }
   if (Array.isArray(scope.codexPlans)) {
     for (const entry of scope.codexPlans.slice(0, MAX_ENTRIES_PER_SCOPE)) {
       if (!Array.isArray(entry) || entry.length !== 2) continue;
@@ -299,6 +305,7 @@ export const saveCredentialQuotaReadCache = (
   if (!normalizedScopeKey || !storage) return;
   const state = readStoredState();
   if (
+    !cache.cloudSources?.indexes.length &&
     cache.windows.size === 0 &&
     cache.resetCredits.size === 0 &&
     cache.resetCreditInvalidations.size === 0 &&
@@ -316,6 +323,7 @@ export const saveCredentialQuotaReadCache = (
       .slice(0, MAX_ENTRIES_PER_SCOPE);
     state.scopes[normalizedScopeKey] = {
       updatedAtMs: Date.now(),
+      cloudSources: cache.cloudSources,
       entries,
       resetCredits: Array.from(cache.resetCredits.entries()).slice(0, MAX_ENTRIES_PER_SCOPE),
       resetCreditInvalidations: Array.from(cache.resetCreditInvalidations.entries()).slice(

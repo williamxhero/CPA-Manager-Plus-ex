@@ -76,6 +76,7 @@ vi.mock('@/features/accounts/model/accountCredentialMutationMarker', () => ({
 }));
 
 const ids = ['cpa-credential-qwen', 'cpa-credential-opencode'] as const;
+const qwenTokenPlanURL = 'https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1';
 const plugin = (id: string, provider: string): PluginListEntry => ({
   id,
   oauthProvider: provider,
@@ -162,7 +163,7 @@ afterEach(async () => {
 });
 
 describe('PlanCredentialsPage', () => {
-  it('allows a blank URL to use the provider default and shows alias before URL and key', async () => {
+  it('defaults new Qwen credentials to the Qwen Token Plan endpoint', async () => {
     await render();
     expect(
       section()
@@ -174,7 +175,7 @@ describe('PlanCredentialsPage', () => {
     expect(mocks.submit).toHaveBeenCalledWith(
       ids[0],
       expect.any(String),
-      { name: '', base_url: '', api_key: 'synthetic-key-a', product: 'token-plan' },
+      { name: '', base_url: qwenTokenPlanURL, api_key: 'synthetic-key-a', product: 'token-plan' },
       expect.anything()
     );
   });
@@ -210,6 +211,8 @@ describe('PlanCredentialsPage', () => {
           )
           .map((field) => ({
             ...field,
+            placeholder:
+              index === 0 && field.name === 'base_url' ? qwenTokenPlanURL : field.placeholder,
             required: field.name === 'base_url' ? false : field.required,
             type: field.name === 'api_key' ? 'password' : 'text',
           }))
@@ -226,7 +229,7 @@ describe('PlanCredentialsPage', () => {
       else mocks.start.mockRejectedValue(new Error('unsupported'));
       await render();
       for (const [index, placeholder] of [
-        'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+        qwenTokenPlanURL,
         'https://opencode.ai/zen/go/v1',
       ].entries()) {
         expect(
@@ -284,7 +287,7 @@ describe('PlanCredentialsPage', () => {
         section(index)
           .findAllByType(Input)
           .map((node) => node.props.value)
-      ).toEqual(['', '', '']);
+      ).toEqual(['', index === 0 ? qwenTokenPlanURL : '', '']);
       expect(mocks.publish).toHaveBeenCalledWith(
         expect.objectContaining({
           provider: index === 0 ? 'qwen' : 'opencode-go',
@@ -428,7 +431,7 @@ describe('PlanCredentialsPage', () => {
       section(0)
         .findAllByType(Input)
         .find((input) => input.props.name === 'base_url')!.props.value
-    ).toBe('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1');
+    ).toBe(qwenTokenPlanURL);
 
     await fill('api_key', 'test-secret-key');
     await submit(0);
@@ -436,7 +439,7 @@ describe('PlanCredentialsPage', () => {
       ids[0],
       metadata(ids[0]).submit_path,
       expect.objectContaining({
-        base_url: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+        base_url: qwenTokenPlanURL,
         product: 'token-plan',
       }),
       expect.anything()
