@@ -29,6 +29,7 @@ import { MonitoringCenterPage } from '@/pages/MonitoringCenterPage';
 import { AccountActionCandidatesPage } from '@/pages/AccountActionCandidatesPage';
 import { ModelPricesPage } from '@/pages/ModelPricesPage';
 import { ConfigPage } from '@/pages/ConfigPage';
+import { InternalStreamingPage } from '@/features/config/components/InternalStreamingPage';
 import { LogsPage } from '@/pages/LogsPage';
 import { PluginResourcePage } from '@/pages/PluginResourcePage';
 import { PluginsPage } from '@/pages/PluginsPage';
@@ -289,6 +290,7 @@ const mainRoutes: RouteObject[] = [
   { path: '/plugin-store/*', element: <LegacyPluginStoreRedirect /> },
   { path: '/plugin-pages/*', element: <Navigate to="/" replace /> },
   { path: '/config', element: <ConfigPage /> },
+  ...(__DEMO_SITE__ ? [] : [{ path: '/config/internal-streaming', element: <InternalStreamingPage /> }]),
   {
     path: '/logs',
     element: (

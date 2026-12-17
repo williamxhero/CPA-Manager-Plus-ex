@@ -578,6 +578,7 @@ export interface ProviderKeyAlias {
   provider: string;
   apiKeyHash: string;
   alias: string;
+  previousApiKeyHash?: string;
   updatedAtMs?: number;
 }
 

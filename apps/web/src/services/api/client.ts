@@ -271,12 +271,29 @@ class ApiClient {
     url: string,
     scope: Readonly<ApiClientRequestScope> = this.captureConnection()
   ): Promise<T> {
+    return this.get<T>(url, this.v8RequestConfig(scope));
+  }
+
+  async putV8<T = unknown>(
+    url: string,
+    data: unknown,
+    scope: Readonly<ApiClientRequestScope> = this.captureConnection()
+  ): Promise<T> {
+    return this.put<T>(url, data, this.v8RequestConfig(scope));
+  }
+
+  async deleteV8<T = unknown>(
+    url: string,
+    params: Record<string, string>,
+    scope: Readonly<ApiClientRequestScope> = this.captureConnection()
+  ): Promise<T> {
+    return this.delete<T>(url, { ...this.v8RequestConfig(scope), params });
+  }
+
+  private v8RequestConfig(scope: Readonly<ApiClientRequestScope>): ScopedApiRequestConfig {
     const baseURL = computeApiUrl(scope.apiBase);
     if (!baseURL || (__DEMO_SITE__ && isDemoMode())) throw new Error('Core v8 unavailable');
-    return this.get<T>(
-      url,
-      createScopedApiRequestConfig(scope, baseURL.replace(/\/v0\/management$/, '/v8/management'))
-    );
+    return createScopedApiRequestConfig(scope, baseURL.replace(/\/v0\/management$/, '/v8/management'));
   }
 
   /**

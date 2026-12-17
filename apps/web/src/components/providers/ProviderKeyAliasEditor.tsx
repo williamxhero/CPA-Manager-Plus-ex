@@ -12,6 +12,7 @@ export type ProviderKeyAliasEditorHandle = {
 
 type ProviderKeyAliasEditorProps = {
   apiKey: string;
+  previousApiKey?: string;
   provider: string;
   disabled?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
@@ -21,7 +22,7 @@ export const ProviderKeyAliasEditor = forwardRef<
   ProviderKeyAliasEditorHandle,
   ProviderKeyAliasEditorProps
 >(function ProviderKeyAliasEditor(
-  { apiKey, provider, disabled = false, onDirtyChange },
+  { apiKey, previousApiKey = '', provider, disabled = false, onDirtyChange },
   ref
 ) {
   const { t } = useTranslation();
@@ -35,6 +36,8 @@ export const ProviderKeyAliasEditor = forwardRef<
   const [error, setError] = useState('');
 
   const apiKeyHash = useMemo(() => sha256Hex(apiKey), [apiKey]);
+  const previousApiKeyHash = useMemo(() => sha256Hex(previousApiKey), [previousApiKey]);
+  const credentialChanged = Boolean(previousApiKeyHash && previousApiKeyHash !== apiKeyHash);
   const serviceBase = availability.managerServiceBase;
   const serviceAvailable = Boolean(
     availability.panelHostConfirmed &&
@@ -89,7 +92,7 @@ export const ProviderKeyAliasEditor = forwardRef<
 
   const save = useCallback(async () => {
     const nextAlias = alias.trim();
-    if (!isDirty) return;
+    if (!isDirty && !credentialChanged) return;
     if (!apiKeyHash || !serviceAvailable) {
       const saveError = new Error(t('ai_providers.provider_key_alias_unavailable'));
       setError(saveError.message);
@@ -119,10 +122,25 @@ export const ProviderKeyAliasEditor = forwardRef<
             )
           );
         }
+        if (credentialChanged) {
+          await usageServiceApi.deleteProviderKeyAlias(
+            serviceBase,
+            provider,
+            previousApiKeyHash,
+            managementKey
+          );
+        }
       } else {
         const response = await usageServiceApi.saveProviderKeyAlias(
           serviceBase,
-          { provider, apiKeyHash, alias: nextAlias },
+          {
+            provider,
+            apiKeyHash,
+            alias: nextAlias,
+            ...(previousApiKeyHash && previousApiKeyHash !== apiKeyHash
+              ? { previousApiKeyHash }
+              : {}),
+          },
           managementKey
         );
         setAliases(Array.isArray(response.items) ? response.items : []);
@@ -150,6 +168,8 @@ export const ProviderKeyAliasEditor = forwardRef<
   }, [
     alias,
     apiKeyHash,
+    credentialChanged,
+    previousApiKeyHash,
     isDirty,
     managementKey,
     provider,

@@ -89,3 +89,51 @@ func TestRepositoryRejectsDuplicateAliasWithinProvider(t *testing.T) {
 		t.Fatalf("duplicate error = %v", err)
 	}
 }
+
+func TestRepositoryRejectsDuplicateAliasWithLegacyProviderAndHashCasing(t *testing.T) {
+	db, err := sqliterepo.Open(t.TempDir() + "/usage.sqlite")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+
+	repo := New(db)
+	ctx := context.Background()
+	const firstHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	const secondHash = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	// Rows written by older versions may not have normalized provider/hash casing.
+	if _, err := db.Exec(`insert into provider_key_aliases (provider, api_key_hash, alias, updated_at_ms) values (?, ?, ?, 1)`,
+		"Codex", strings.ToUpper(firstHash), "WWP1"); err != nil {
+		t.Fatalf("insert legacy alias: %v", err)
+	}
+	if err := repo.Upsert(ctx, model.ProviderKeyAlias{
+		Provider:   "codex",
+		APIKeyHash: secondHash,
+		Alias:      "wwp1",
+	}); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("duplicate error = %v", err)
+	}
+}
+
+func TestRepositoryUpsertReplacingMovesAliasFromPreviousCredential(t *testing.T) {
+	db, err := sqliterepo.Open(t.TempDir() + "/usage.sqlite")
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	defer db.Close()
+
+	repo := New(db)
+	ctx := context.Background()
+	oldHash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	newHash := "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	if err := repo.Upsert(ctx, model.ProviderKeyAlias{Provider: "codex", APIKeyHash: oldHash, Alias: "LRK"}); err != nil {
+		t.Fatalf("initial upsert: %v", err)
+	}
+	if err := repo.UpsertReplacing(ctx, model.ProviderKeyAlias{Provider: "codex", APIKeyHash: newHash, Alias: "LRK"}, oldHash); err != nil {
+		t.Fatalf("replace upsert: %v", err)
+	}
+	items, err := repo.LoadAll(ctx)
+	if err != nil || len(items) != 1 || items[0].APIKeyHash != newHash || items[0].Alias != "LRK" {
+		t.Fatalf("migrated aliases = %#v, err = %v", items, err)
+	}
+}

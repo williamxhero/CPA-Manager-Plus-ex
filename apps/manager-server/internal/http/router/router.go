@@ -90,7 +90,8 @@ func New(appCtx *app.Context) http.Handler {
 	mux.HandleFunc("/", rootHandler(appCtx, usageHandler, modelPriceHandler, apiKeyAliasHandler, providerKeyAliasHandler, accountActionHandler, codexInspectionHandler, dashboardHandler, monitoringHandler, quotaSnapshotHandler, managerConfigHandler, proxyHandler))
 
 	pluginConfig := middleware.WithCORS(appCtx.Config, proxyHandler.V8PluginConfig)
-	// Check this write-capable route before ServeMux can redirect a rejected
+	internalStreaming := middleware.WithCORS(appCtx.Config, proxyHandler.V8InternalStreaming)
+	// Check these write-capable routes before ServeMux can redirect a rejected
 	// path to a canonical one (or echo its query in the Location header).
 	return middleware.NoIndex(middleware.Recovery(middleware.RequestLogger(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if proxysvc.IsV8PluginConfigCandidate(r.URL.Path) {
@@ -99,6 +100,14 @@ func New(appCtx *app.Context) http.Handler {
 				return
 			}
 			pluginConfig(w, r)
+			return
+		}
+		if proxysvc.IsV8InternalStreamingCandidate(r.URL.Path) {
+			if !proxysvc.IsCPAV8InternalStreamingPath(r.URL) {
+				http.NotFound(w, r)
+				return
+			}
+			internalStreaming(w, r)
 			return
 		}
 		mux.ServeHTTP(w, r)

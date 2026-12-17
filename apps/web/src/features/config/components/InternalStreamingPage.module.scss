@@ -1,0 +1,162 @@
+.page {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
+.pageHeader,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pageHeader {
+  justify-content: space-between;
+
+  h1 {
+    margin: 6px 0 0;
+  }
+}
+
+.fields,
+.accessRow {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+
+  :global(.form-group) {
+    margin-bottom: 0;
+  }
+}
+
+.fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+}
+
+.accessRow {
+  grid-template-columns: minmax(0, 1fr) minmax(126px, 0.6fr) minmax(0, 1.5fr) auto;
+  margin-bottom: 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-color);
+
+  > button {
+    align-self: center;
+  }
+}
+
+.fieldLabel,
+.modelField {
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.fieldLabel {
+  margin: 0 0 6px;
+}
+
+.modelField {
+  display: grid;
+  gap: 6px;
+}
+
+.modelField textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+}
+
+.note,
+.legacy {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.legacy {
+  margin-top: 16px;
+
+  dl,
+  dd {
+    margin: 0;
+  }
+
+  dl > div {
+    display: grid;
+    grid-template-columns: minmax(120px, 0.3fr) 1fr;
+    gap: 12px;
+    overflow-wrap: anywhere;
+  }
+}
+
+.tableScroll {
+  max-height: 430px;
+  overflow: auto;
+  margin-top: 12px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+
+  th,
+  td {
+    padding: 9px 10px;
+    text-align: start;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  th {
+    position: sticky;
+    top: 0;
+    white-space: nowrap;
+    background: var(--bg-primary);
+  }
+
+  time {
+    white-space: nowrap;
+  }
+}
+
+.rateList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: var(--text-secondary);
+  font-size: 13px;
+
+  strong {
+    margin-inline-start: 6px;
+    color: var(--text-primary);
+  }
+}
+
+.usageDetails {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+
+  div {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    white-space: nowrap;
+  }
+
+  dd {
+    margin: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .accessRow {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .modelField {
+    grid-column: 1 / -1;
+  }
+}

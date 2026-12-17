@@ -100,6 +100,8 @@ const cpaManagementPrefix = "/v0/management"
 const cpaV8APIKeysConfigPath = "/v8/management/config/api-keys"
 const cpaV8PluginConfigPath = "/v8/management/config/plugins/configs"
 const cpaV8CodexReauthPath = "/v8/management/oauth/auth-url"
+const cpaV8InternalStreamingPath = "/v8/management/internal-streaming"
+const cpaV8InternalStreamingCachePath = cpaV8InternalStreamingPath + "/cache"
 const codexInviteOriginHeader = "X-Codex-Invite-Origin"
 const managementOriginJSONField = "management_origin"
 const authFilePhysicalNameHeader = "X-CPAMP-Auth-File-Physical-Name"
@@ -228,6 +230,42 @@ func (s *Service) ProxyV8PluginConfig(w http.ResponseWriter, r *http.Request, wr
 		methodNotAllowed(w)
 		return
 	}
+	s.proxyV8Config(w, r, nil, "Core plugin config request failed", writeError)
+}
+
+func (s *Service) ProxyV8InternalStreaming(w http.ResponseWriter, r *http.Request, writeError func(http.ResponseWriter, int, error), methodNotAllowed func(http.ResponseWriter)) {
+	if !IsCPAV8InternalStreamingPath(r.URL) {
+		writeError(w, http.StatusNotFound, errors.New("unknown internal streaming path"))
+		return
+	}
+	var query url.Values
+	if r.URL.Path == cpaV8InternalStreamingCachePath {
+		if r.Method != http.MethodDelete {
+			methodNotAllowed(w)
+			return
+		}
+		var err error
+		query, err = url.ParseQuery(r.URL.RawQuery)
+		id, all := query["id"], query["all"]
+		if err != nil || len(query) != 1 ||
+			!(len(id) == 1 && strings.TrimSpace(id[0]) != "" || len(all) == 1 && all[0] == "true") {
+			writeError(w, http.StatusBadRequest, errors.New("specify one cache entry or all=true"))
+			return
+		}
+	} else {
+		if r.Method != http.MethodGet && r.Method != http.MethodPut {
+			methodNotAllowed(w)
+			return
+		}
+		if r.URL.RawQuery != "" {
+			writeError(w, http.StatusBadRequest, errors.New("unexpected internal streaming policy query"))
+			return
+		}
+	}
+	s.proxyV8Config(w, r, query, "Core internal streaming request failed", writeError)
+}
+
+func (s *Service) proxyV8Config(w http.ResponseWriter, r *http.Request, query url.Values, failureMessage string, writeError func(http.ResponseWriter, int, error)) {
 	setup, ok, err := s.resolveSetup(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, errors.New("could not resolve Core setup"))
@@ -247,8 +285,9 @@ func (s *Service) ProxyV8PluginConfig(w http.ResponseWriter, r *http.Request, wr
 			req.Out.URL.RawQuery = ""
 			req.Out.URL.ForceQuery = false
 			req.SetURL(target)
+			req.Out.URL.RawQuery = query.Encode()
 			// Core needs the saved management key and these config headers,
-			// not caller authentication, cookies or query parameters.
+			// with only query parameters validated by this management route.
 			headers := make(http.Header)
 			for _, name := range []string{"Content-Type", "If-Match"} {
 				for _, value := range req.Out.Header.Values(name) {
@@ -259,7 +298,7 @@ func (s *Service) ProxyV8PluginConfig(w http.ResponseWriter, r *http.Request, wr
 			req.Out.Header = headers
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			writeError(w, http.StatusBadGateway, errors.New("Core plugin config request failed"))
+			writeError(w, http.StatusBadGateway, errors.New(failureMessage))
 		},
 		ModifyResponse: func(res *http.Response) error {
 			res.Header.Del("Cache-Control") // The controller always sets no-store.
@@ -1745,6 +1784,17 @@ func IsCPAV8PluginConfigPath(u *url.URL) bool {
 // as /oauth/status and trailing-slash aliases stay unreachable.
 func IsCPAV8CodexReauthPath(path string) bool {
 	return path == cpaV8CodexReauthPath
+}
+
+func IsV8InternalStreamingCandidate(requestPath string) bool {
+	cleaned := path.Clean(requestPath)
+	return strings.HasPrefix(requestPath, cpaV8InternalStreamingPath) ||
+		cleaned == cpaV8InternalStreamingPath || cleaned == cpaV8InternalStreamingCachePath
+}
+
+func IsCPAV8InternalStreamingPath(u *url.URL) bool {
+	return isCanonicalRequestPath(u) && u.EscapedPath() == u.Path &&
+		(u.Path == cpaV8InternalStreamingPath || u.Path == cpaV8InternalStreamingCachePath)
 }
 
 // isCanonicalRequestPath rejects percent-encoded or dot-segment paths. The

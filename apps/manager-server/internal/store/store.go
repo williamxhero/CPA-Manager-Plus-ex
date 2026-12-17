@@ -363,6 +363,10 @@ func (s *Store) UpsertProviderKeyAlias(ctx context.Context, alias ProviderKeyAli
 	return s.ProviderKeyAliases.Upsert(ctx, alias)
 }
 
+func (s *Store) UpsertProviderKeyAliasReplacing(ctx context.Context, alias ProviderKeyAlias, previousAPIKeyHash string) error {
+	return s.ProviderKeyAliases.UpsertReplacing(ctx, alias, previousAPIKeyHash)
+}
+
 func (s *Store) DeleteProviderKeyAlias(ctx context.Context, provider, apiKeyHash string) error {
 	return s.ProviderKeyAliases.Delete(ctx, provider, apiKeyHash)
 }

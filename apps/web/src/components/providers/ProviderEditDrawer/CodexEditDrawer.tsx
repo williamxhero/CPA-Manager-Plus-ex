@@ -900,6 +900,7 @@ export function CodexEditDrawer({
               <ProviderKeyAliasEditor
                 ref={providerKeyAliasRef}
                 apiKey={form.apiKey}
+                previousApiKey={baseline.apiKey}
                 provider="codex"
                 disabled={disabled || saving}
                 onDirtyChange={setProviderKeyAliasDirty}

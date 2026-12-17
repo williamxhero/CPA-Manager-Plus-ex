@@ -10,9 +10,10 @@ import (
 )
 
 type SaveRequest struct {
-	Provider   string `json:"provider"`
-	APIKeyHash string `json:"apiKeyHash"`
-	Alias      string `json:"alias"`
+	Provider           string `json:"provider"`
+	APIKeyHash         string `json:"apiKeyHash"`
+	Alias              string `json:"alias"`
+	PreviousAPIKeyHash string `json:"previousApiKeyHash,omitempty"`
 }
 
 type Service struct {
@@ -31,11 +32,11 @@ func (s *Service) Save(ctx context.Context, input SaveRequest) ([]model.Provider
 	if strings.TrimSpace(input.Alias) == "" {
 		return nil, errors.New("alias is required")
 	}
-	if err := s.store.UpsertProviderKeyAlias(ctx, model.ProviderKeyAlias{
+	if err := s.store.UpsertProviderKeyAliasReplacing(ctx, model.ProviderKeyAlias{
 		Provider:   input.Provider,
 		APIKeyHash: input.APIKeyHash,
 		Alias:      input.Alias,
-	}); err != nil {
+	}, input.PreviousAPIKeyHash); err != nil {
 		return nil, err
 	}
 	return s.List(ctx)

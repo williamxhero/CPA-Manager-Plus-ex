@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import type { ReactCodeMirrorRef } from '@uiw/react-codemirror';
 import { parse as parseYaml, parseDocument } from 'yaml';
@@ -1717,6 +1718,7 @@ export function ConfigPage() {
     ],
     [apiKeyMutationInFlight, loading, managerLoading, managerSaving, saving, showManagerTab, t]
   );
+  const streamingLinkBlocked = sourceDirty || managerDirty || isDirty || saving || managerSaving || apiKeyMutationInFlight;
 
   return (
     <div className={styles.container}>
@@ -1728,6 +1730,21 @@ export function ConfigPage() {
             onChange={handleTabChange}
             ariaLabel={t('config_management.title')}
           />
+          {!__DEMO_SITE__ && (
+            <Link
+              to="/config/internal-streaming"
+              className="btn btn-secondary btn-sm"
+              aria-disabled={streamingLinkBlocked}
+              onClick={(event) => {
+                if (streamingLinkBlocked) {
+                  event.preventDefault();
+                  showNotification(t('common.unsaved_changes_title'), 'warning');
+                }
+              }}
+            >
+              {t('internal_streaming.title')}
+            </Link>
+          )}
           <div className={`${styles.statusBadge} ${getStatusClass()}`}>{getStatusText()}</div>
         </div>
 

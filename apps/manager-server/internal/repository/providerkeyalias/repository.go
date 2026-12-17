@@ -13,6 +13,7 @@ import (
 type Repository interface {
 	LoadAll(ctx context.Context) ([]model.ProviderKeyAlias, error)
 	Upsert(ctx context.Context, alias model.ProviderKeyAlias) error
+	UpsertReplacing(ctx context.Context, alias model.ProviderKeyAlias, previousAPIKeyHash string) error
 	Delete(ctx context.Context, provider, apiKeyHash string) error
 }
 
@@ -45,6 +46,10 @@ func (r *repository) LoadAll(ctx context.Context) ([]model.ProviderKeyAlias, err
 }
 
 func (r *repository) Upsert(ctx context.Context, alias model.ProviderKeyAlias) error {
+	return r.UpsertReplacing(ctx, alias, "")
+}
+
+func (r *repository) UpsertReplacing(ctx context.Context, alias model.ProviderKeyAlias, previousAPIKeyHash string) error {
 	normalized, err := normalize(alias, time.Now().UnixMilli())
 	if err != nil {
 		return err
@@ -55,18 +60,27 @@ func (r *repository) Upsert(ctx context.Context, alias model.ProviderKeyAlias) e
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	previousHash := strings.ToLower(strings.TrimSpace(previousAPIKeyHash))
+	if previousHash != "" && !validHash(previousHash) {
+		return errors.New("valid previousApiKeyHash is required")
+	}
 
 	var existingHash string
 	err = tx.QueryRowContext(ctx, `
 		select api_key_hash
 		from provider_key_aliases
-		where provider = ? and lower(alias) = lower(?) and api_key_hash <> ?
-		limit 1`, normalized.Provider, normalized.Alias, normalized.APIKeyHash).Scan(&existingHash)
+		where provider = ? collate nocase and lower(alias) = lower(?) and lower(api_key_hash) <> ? and lower(api_key_hash) <> ?
+		limit 1`, normalized.Provider, normalized.Alias, normalized.APIKeyHash, previousHash).Scan(&existingHash)
 	if err == nil {
 		return errors.New("provider key alias already exists")
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	if previousHash != "" && previousHash != normalized.APIKeyHash {
+		if _, err := tx.ExecContext(ctx, `delete from provider_key_aliases where provider = ? collate nocase and lower(api_key_hash) = ?`, normalized.Provider, previousHash); err != nil {
+			return err
+		}
 	}
 
 	_, err = tx.ExecContext(ctx, `insert into provider_key_aliases (
